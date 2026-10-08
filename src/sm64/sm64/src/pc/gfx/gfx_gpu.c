@@ -30,8 +30,61 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Diagnostic-only SDK wait episodes. Cumulative uint32 ticks wrap naturally;
+ * callers take modular differences without resetting or touching MMIO.
+ * The timer is read twice per blocking episode, never once per spin. The
+ * first unsuccessful MMIO poll and final counter update are outside timing.
+ * Reset follows SDK initialization, not the frame/snapshot boundaries. */
+#if defined(SM64_PERF_DIAG) && SM64_PERF_DIAG && !defined(OF_PC)
+static uint32_t gpu_wait_prof_started[3], gpu_wait_prof_ticks[3];
+/* Submission timing is a subset of host render time. CPU-ring batches cover
+ * staging loads, MMIO stores, status check and publish. DMA batches cover
+ * source-copy/cache-visibility work only, excluding descriptor/idle waits.
+ * One pair of reads per nonempty batch; counter updates are outside timing.
+ * Compiler barriers keep ordinary staging loads inside the measured region.
+ * These counters share the wait counter initialization epoch and wrap mod 2^32. */
+static uint32_t gpu_submit_prof_started, gpu_submit_prof_ticks;
+static uint32_t gpu_submit_prof_words, gpu_submit_prof_batches;
+static uint32_t gpu_submit_prof_cpu_batches;
+static inline void gpu_submit_prof_begin(void) {
+    gpu_submit_prof_started = *(volatile uint32_t *)0x40000004;
+    __asm__ volatile("" ::: "memory");
+}
+static inline void gpu_submit_prof_end(unsigned cpu_ring, uint32_t words) {
+    __asm__ volatile("" ::: "memory");
+    const uint32_t now = *(volatile uint32_t *)0x40000004;
+    gpu_submit_prof_ticks += now - gpu_submit_prof_started;
+    gpu_submit_prof_words += words;
+    gpu_submit_prof_batches++;
+    gpu_submit_prof_cpu_batches += cpu_ring != 0;
+}
+#define OF_GPU_SUBMIT_PROFILE_BEGIN(cpu_ring) gpu_submit_prof_begin()
+#define OF_GPU_SUBMIT_PROFILE_END(cpu_ring, words) \
+    gpu_submit_prof_end(cpu_ring, words)
+static inline void gpu_wait_prof_begin(unsigned kind) {
+    gpu_wait_prof_started[kind] = *(volatile uint32_t *)0x40000004;
+}
+static inline void gpu_wait_prof_end(unsigned kind) {
+    const uint32_t now = *(volatile uint32_t *)0x40000004;
+    gpu_wait_prof_ticks[kind] += now - gpu_wait_prof_started[kind];
+}
+static inline void gpu_wait_prof_reset(void) {
+    for (unsigned i = 0; i < 3; i++)
+        gpu_wait_prof_started[i] = gpu_wait_prof_ticks[i] = 0;
+    gpu_submit_prof_started = gpu_submit_prof_ticks = 0;
+    gpu_submit_prof_words = gpu_submit_prof_batches = 0;
+    gpu_submit_prof_cpu_batches = 0;
+}
+#define OF_GPU_WAIT_PROFILE_BEGIN(kind, first) \
+    do { if (first) gpu_wait_prof_begin(kind); } while (0)
+#define OF_GPU_WAIT_PROFILE_END(kind, waited) \
+    do { if (waited) gpu_wait_prof_end(kind); } while (0)
+#define OF_GPU_WAIT_PROFILE_RESET() gpu_wait_prof_reset()
+#endif
 
 #include "of.h"
 #include "of_caps.h"
@@ -42,6 +95,21 @@
 #include "gfx_cc.h"
 #include "gfx_rendering_api.h"
 #include "gfx_gpu.h"
+#include "pocket/perf_pocket.h"
+
+/* Keep the exported mode query consistent with gfx_pc.c's compile-time
+ * renderer selection. Hardware capability detection for ordinary triangles,
+ * clip-space vertex loads, textures and blending is unchanged. */
+#ifndef GFX_GPU_GEOMETRY_WORKER_APP
+#define GFX_GPU_GEOMETRY_WORKER_APP 0
+#endif
+#ifndef GFX_GPU_GEOMETRY
+#define GFX_GPU_GEOMETRY 1
+#endif
+static int g_geometry;
+static int g_geometry_matrix_valid;
+static uint32_t g_geometry_serial;
+int gfx_gpu_geometry_enabled(void) { return GFX_GPU_GEOMETRY_WORKER_APP && g_geometry; }
 
 #define SCR_W       320
 #define SCR_H       240
@@ -137,6 +205,9 @@ struct GTex {
     uint16_t  wmask, hmask;
     uint32_t  addr;         /* CPU/AXI byte address the GPU samples from */
     uint8_t   cms, cmt;     /* N64 wrap mode (G_TX_MIRROR=1 / G_TX_CLAMP=2) per axis */
+    /* Keep the original hot fields at their established offsets. */
+    uint32_t  fast_addr[2], fast_capacity[2];
+    uint32_t  fast_mask_addr[2], fast_mask_capacity[2];
 };
 
 struct ShaderProgram {
@@ -238,6 +309,10 @@ static uint32_t      g_white_addr;
 /* viewport (NDC -> screen), set by set_viewport — mirrors gfx_soft */
 static float g_cx = SCR_W * 0.5f, g_cy = SCR_H * 0.5f;
 static float g_hw = SCR_W * 0.5f, g_hh = SCR_H * 0.5f;
+/* Quantized viewport coefficients change only at set_viewport. The clip
+ * projection consumes these exact integers for every fallback vertex. */
+static int32_t g_clip_cx = SCR_W / 2, g_clip_cy = (SCR_H / 2) * 16;
+static int32_t g_clip_hw = SCR_W / 2, g_clip_hh = (SCR_H / 2) * 16;
 
 /* scissor / depth state */
 static int16_t g_clip_x0, g_clip_y0, g_clip_x1 = SCR_W, g_clip_y1 = SCR_H;
@@ -258,6 +333,167 @@ static void gpu_material_changed(void) {
     g_vc_state_dirty = 1;
     g_tri_state_dirty = 1;
 }
+
+
+/* ---- Dedicated RGB565 texture storage, with permanent SDRAM fallback ----
+ * Every texture keeps its original SDRAM copy. The fetch route is global,
+ * so it stays fast for the whole application until allocation exhausts the
+ * bounded arena; then one drain switches ALL subsequent draws to SDRAM.
+ * Per-generation ownership remains gpu_tex_slot_begin's existing contract. */
+static uint32_t g_fast_tex_top, g_fast_tex_size;
+static int g_fast_tex_active;
+
+/* Private LOD5 source pool. Immutable ELF Vtx data only. Capacity misses may
+ * recycle the complete idle pool, at most once per120 rendered frames after
+ * the first recycle. Texture-route fallback preserves this reserved arena. */
+#define CRAM_VERTEX_BEGIN 0x00fc0000u
+#define CRAM_VERTEX_END   0x01000000u
+#define CRAM_VERTEX_ENTRIES 1024u
+#define CRAM_VERTEX_PROBES 16u
+struct CramVertexSource { uintptr_t source; uint32_t offset_count; };
+static struct CramVertexSource g_cram_vertex_source[CRAM_VERTEX_ENTRIES];
+static uint32_t g_cram_vertex_top=CRAM_VERTEX_BEGIN;
+static unsigned g_cram_vertex_enabled;
+static uint32_t g_cram_vertex_frame,g_cram_vertex_last_recycle;
+static unsigned g_cram_vertex_recycled;
+/* Recycles and throttled capacity misses; cold-path counters only. */
+uint32_t cram_vertex_recycle_stats[2];
+static __attribute__((cold,noinline)) int gpu_cram_vertex_recycle(void) {
+    if(g_cram_vertex_recycled &&
+       (uint32_t)(g_cram_vertex_frame-g_cram_vertex_last_recycle)<120u) {
+        cram_vertex_recycle_stats[1]++;return 0;
+    }
+    /* The synchronous caller has drained LOAD and copied or abandoned its
+     * BRAM result. GPU packets contain values, never source-pool pointers.
+     * No renderer/interrupt concurrently uses this CPU-only descriptor table;
+     * clear every old key before any later upload can reuse its storage. */
+    memset(g_cram_vertex_source,0,sizeof(g_cram_vertex_source));
+    g_cram_vertex_top=CRAM_VERTEX_BEGIN;
+    g_cram_vertex_last_recycle=g_cram_vertex_frame;
+    g_cram_vertex_recycled=1;cram_vertex_recycle_stats[0]++;
+    return 1;
+}
+/* calls,hits,uploads,uploaded words,capacity failures,probe failures,probes,
+ * unavailable. These include the real client work in every measured build. */
+uint32_t cram_vertex_stats[8];
+int gfx_gpu_cram_vertex_source(const void *source,unsigned count,uint32_t *offset) {
+    cram_vertex_stats[0]++;
+    if(!g_cram_vertex_enabled||!count||count>32||((uintptr_t)source&3)) {
+        cram_vertex_stats[7]++;return 0;
+    }
+    const uintptr_t p=(uintptr_t)source;
+    const unsigned h=((p>>4)^(p>>14)^(count*33u))&(CRAM_VERTEX_ENTRIES-1);
+retry_after_recycle:
+    for(unsigned probe=0;probe<CRAM_VERTEX_PROBES;probe++) {
+        struct CramVertexSource *e=&g_cram_vertex_source[(h+probe)&(CRAM_VERTEX_ENTRIES-1)];
+        cram_vertex_stats[6]++;
+        if(e->source==p&&(e->offset_count>>24)==count) {
+            *offset=e->offset_count&0xffffffu;cram_vertex_stats[1]++;return 1;
+        }
+        if(!e->source) {
+            const unsigned bytes=count*24u,allocation=(bytes+63u)&~63u;
+            if(allocation>CRAM_VERTEX_END-g_cram_vertex_top) {
+                if(gpu_cram_vertex_recycle())goto retry_after_recycle;
+                cram_vertex_stats[4]++;return 0;
+            }
+            /* Caller has drained any prior LOAD. Upload helper drains the final
+             * word before publication of this immutable descriptor or START. */
+            _of_gpu_fast_tex_upload(g_cram_vertex_top,(const uint32_t *)source,count*6u);
+            e->offset_count=g_cram_vertex_top|(count<<24);
+            e->source=p;
+            *offset=g_cram_vertex_top;g_cram_vertex_top+=allocation;
+            cram_vertex_stats[2]++;cram_vertex_stats[3]+=count*6u;return 1;
+        }
+    }
+    cram_vertex_stats[5]++;return 0;
+}
+
+
+static __attribute__((cold, noinline)) void gpu_fast_tex_fallback(void) {
+    if (!g_fast_tex_active) return;
+    /* This can run inside a lazy alpha-mask creation. Already emitted draws
+     * must retire; remaining CPU-side triangles select SDRAM at emission. */
+    of_gpu_finish();
+    _of_gpu_route_fast_tex(0);
+    g_fast_tex_active = 0;
+    g_white_addr = (uint32_t)(uintptr_t)g_white_tex;
+    g_st_cache_valid = 0;
+    gpu_material_changed();
+}
+
+static __attribute__((cold, noinline)) int gpu_fast_tex_upload(uint32_t *address, uint32_t *capacity,
+                               const void *source, uint32_t bytes) {
+    if (!g_fast_tex_active) return 0;
+    if (bytes == 0 || bytes > UINT32_MAX - 15u) {
+        gpu_fast_tex_fallback();
+        return 0;
+    }
+    const uint32_t rounded = (bytes + 15u) & ~15u;
+    if (*capacity < rounded) {
+        if (rounded > g_fast_tex_size - g_fast_tex_top) {
+            gpu_fast_tex_fallback();
+            return 0;
+        }
+        *address = g_fast_tex_top;
+        *capacity = rounded;
+        g_fast_tex_top += rounded;
+    }
+    /* CPU texel conversion writes the uncached SDRAM alias. Its cached alias
+     * may still hold old clean data, so upload MUST read the uncached copy.
+     * Slot allocation owns64-byte padding; ceil(bytes/4) is inside that object.
+     * The polled upload drains its last word before any new draw can use it.
+     * Disjoint live textures may continue rendering during this upload. */
+    _of_gpu_fast_tex_upload(*address,
+        (const uint32_t *)of_uncached(source), (bytes + 3u) >> 2);
+    return 1;
+}
+
+static __attribute__((cold, noinline)) void gpu_fast_tex_init(const struct of_capabilities *caps) {
+    g_fast_tex_active = 0;
+    g_fast_tex_top = g_fast_tex_size = 0;
+#ifndef OF_PC
+    if (!g_truecolor || !caps || caps->version < 3 ||
+        !(caps->hw_features & OF_HW_GPU_FAST_TEX) ||
+        caps->tex_fast_size < sizeof(g_white_tex) ||
+        caps->tex_fast_size > 0x01000000u)
+        return;
+    g_fast_tex_size = caps->tex_fast_size & ~15u;
+    /* Reserve the source arena before even the permanent white texture.
+     * A prior application LOAD survives CPU reset, so drain it before any
+     * upload can overwrite reserved CRAM. Do not reset the per-app cache. */
+    if(caps->tex_fast_size==CRAM_VERTEX_END &&
+       *(volatile uint32_t *)0x4b000000u==0x4c4f4405u) {
+        while(*(volatile uint32_t *)0x4b000004u&1u) { }
+        g_fast_tex_size=CRAM_VERTEX_BEGIN;
+        g_cram_vertex_enabled=1;
+    }
+    g_fast_tex_active = 1;
+    uint32_t address = 0, capacity = 0;
+    /* Boot has no queued draw; upload the permanent white texel before routing
+     * untextured triangles and colored rectangles to the dedicated chip. */
+    if (gpu_fast_tex_upload(&address, &capacity, g_white_tex, sizeof(g_white_tex))) {
+        g_white_addr = address;
+        _of_gpu_route_fast_tex(1);
+        g_st_cache_valid = 0;
+        gpu_material_changed();
+    }
+#else
+    (void)caps;
+#endif
+}
+
+static uint32_t gpu_tex_active_address(const struct GTex *t, int alpha_mask) {
+    if (g_fast_tex_active)
+        return alpha_mask ? t->fast_mask_addr[t->cur] : t->fast_addr[t->cur];
+    return alpha_mask ? (uint32_t)(uintptr_t)t->alpha_mask[t->cur] : t->addr;
+}
+
+static void gpu_tex_clear_epochs(void) {
+    /* g_tex_count is an ID sequence, not an array bound, and may wrap. */
+    for (uint32_t i = 0; i < MAX_TEX; i++)
+        g_tex[i].slot_epoch[0] = g_tex[i].slot_epoch[1] = 0;
+}
+/* ---- End resident-texture helpers ---- */
 
 /* ================================================================
  * Boot: palette, colormap, ramp, z-buffer, first draw buffer
@@ -333,8 +569,18 @@ void gfx_gpu_boot(void) {
 
     if (g_has_gpu) {
         of_gpu_init();
+        /* The route register survives GPU soft reset. Start in SDRAM
+         * even if a prior application left the fast domain selected. */
+        of_gpu_finish();
+        _of_gpu_route_fast_tex(0);
         /* Supported cores accept cached command batches directly into BRAM. */
         of_gpu_use_cpu_ring();
+#ifndef OF_PC
+        /* GPU_STATUS uses the base address installed by of_gpu_init(). */
+        g_geometry = GFX_GPU_GEOMETRY_WORKER_APP && GFX_GPU_GEOMETRY
+            && g_clip_load && ((GPU_STATUS & (1u<<10)) != 0);
+        printf("[SM64] geometry accelerator=%d\n", g_geometry);
+#endif
 
         if (g_truecolor) {
             /* Direct color needs the scanout in RGB565.  Request it AND verify
@@ -365,6 +611,7 @@ void gfx_gpu_boot(void) {
                 *(volatile uint16_t *)of_uncached(g_white_tex) = 0xFFFF;
                 of_cache_flush_range(g_white_tex, sizeof(g_white_tex));
                 g_white_addr = (uint32_t)(uintptr_t)g_white_tex;
+                gpu_fast_tex_init(caps);
             } else {
                 g_truecolor = 0;        /* RGB565 unavailable → palettized */
             }
@@ -392,6 +639,7 @@ void gfx_gpu_boot(void) {
 }
 
 void gfx_gpu_present(void) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
     if (!g_has_gpu) {
         of_video_flip();
         return;
@@ -547,9 +795,11 @@ static int gpu_tex_slot_begin(struct GTex *t, uint32_t bytes) {
      * frame must wait before overwriting pixels still referenced by commands.
      * Earlier frames have retired: gpu_start_frame waits for their flip. */
     if (t->slot_epoch[slotc] == g_tex_epoch) {
-        of_gpu_finish();
-        for (uint32_t i = 0; i < g_tex_count; i++)
-            g_tex[i].slot_epoch[0] = g_tex[i].slot_epoch[1] = 0;
+        {
+            SM64_PERF_SCOPE(SM64_PERF_SYNC);
+            of_gpu_finish();
+        }
+        gpu_tex_clear_epochs();
         t->slot_epoch[slotc] = 0;
     }
     if (t->slot[slotc] == NULL || t->slotcap[slotc] < bytes) {
@@ -588,6 +838,8 @@ static int gpu_tex_alpha_mask(struct GTex *t) {
     volatile uint16_t *dst = of_uncached(p);
     for (uint32_t i = 0; i < n; i++) dst[i] = src[i] == 0 ? 0xffff : 0;
     t->alpha_mask[t->cur] = p;
+    gpu_fast_tex_upload(&t->fast_mask_addr[t->cur],
+                        &t->fast_mask_capacity[t->cur], p, n * 2u);
     gpu_tex_publish();
     return 1;
 }
@@ -607,6 +859,8 @@ static void gpu_tex_slot_finish(struct GTex *t, int width, int height) {
     t->wmask = ((width  & (width  - 1)) == 0) ? (uint16_t)(width  - 1) : 0xFFFF;
     t->hmask = ((height & (height - 1)) == 0) ? (uint16_t)(height - 1) : 0xFFFF;
     t->addr = (uint32_t)(uintptr_t)t->ci8;
+    gpu_fast_tex_upload(&t->fast_addr[t->cur], &t->fast_capacity[t->cur],
+                        t->ci8, (uint32_t)width * (uint32_t)height * g_fb_bpp);
     gpu_tex_publish();
     gpu_material_changed();    /* new tex_addr must reach the sticky 0x4A */
 }
@@ -706,6 +960,16 @@ static void gpu_set_viewport(int x, int y, int width, int height) {
     g_cx = (float)x + g_hw;
     /* RenderingAPI uses bottom-left Y; the framebuffer uses top-left Y. */
     g_cy = (float)(SCR_H - y - height) + g_hh;
+    /* Resolve viewport changes here, instead of four floating comparisons
+     * on every cached triangle. Other object-state writers update the same
+     * saved viewport and validity; frame start also invalidates it. */
+    if (g_vc_vp[0] != g_cx || g_vc_vp[1] != g_cy ||
+        g_vc_vp[2] != g_hw || g_vc_vp[3] != g_hh)
+        g_vc_vp_valid = 0;
+    g_clip_cx = (int32_t)lrintf(g_cx);
+    g_clip_cy = (int32_t)lrintf(g_cy * 16.0f);
+    g_clip_hw = (int32_t)lrintf(g_hw);
+    g_clip_hh = (int32_t)lrintf(g_hh * 16.0f);
     gpu_material_changed();   /* also refreshes the sticky 0x50 (dedup'd below) */
 }
 
@@ -910,7 +1174,7 @@ static void emit_tri_state(int textured) {
     if (g_truecolor && g_alpha_cvg) skip_zero = 1;
     if (g_truecolor) {
         if (textured && t && t->ci8) {
-            st.tex_addr  = g_alpha_mask ? (uint32_t)(uintptr_t)t->alpha_mask[t->cur] : t->addr;
+            st.tex_addr  = gpu_tex_active_address(t, g_alpha_mask);
             st.tex_width = t->w;
             st.tex_w_mask = t->wmask;
             st.tex_h_mask = t->hmask;
@@ -1070,6 +1334,31 @@ void gpu_ring_prof_get(unsigned *spins, unsigned *min_free) {
 #endif
 }
 
+#if SM64_PERF_DIAG
+/* Cumulative, non-destructive reads; no clock/MMIO accesses. */
+void gpu_submit_prof_read(uint32_t *ticks, uint32_t *words,
+                          uint32_t *batches, uint32_t *cpu_batches) {
+#ifndef OF_PC
+    *ticks = gpu_submit_prof_ticks;
+    *words = gpu_submit_prof_words;
+    *batches = gpu_submit_prof_batches;
+    *cpu_batches = gpu_submit_prof_cpu_batches;
+#else
+    *ticks = *words = *batches = *cpu_batches = 0;
+#endif
+}
+
+void gpu_wait_prof_read(uint32_t *ring, uint32_t *dma, uint32_t *fence) {
+#ifndef OF_PC
+    *ring = gpu_wait_prof_ticks[OF_GPU_WAIT_PROFILE_RING];
+    *dma = gpu_wait_prof_ticks[OF_GPU_WAIT_PROFILE_DMA];
+    *fence = gpu_wait_prof_ticks[OF_GPU_WAIT_PROFILE_FENCE];
+#else
+    *ring = *dma = *fence = 0;
+#endif
+}
+#endif
+
 #endif
 
 /* ================================================================
@@ -1141,6 +1430,7 @@ int gfx_gpu_vtx_cache_begin(int *rgb_input, int *alpha_input) {
  * 0 < w < 32767, and that buffered 0x4E tris were flushed first. */
 void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
                            unsigned dirty_mask) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
     /* The shared emitter checks material changes and dynamic draw fields
      * before building state. Every path still passes through that one memo. */
     g_cd_active = 0;      /* eligible => never the texel*C+D class */
@@ -1150,8 +1440,7 @@ void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
 
     /* X projection returns Q12.4. Scaling both Y viewport constants by 16
      * gives matching subpixel precision without changing the command ABI. */
-    if (!g_vc_vp_valid || g_vc_vp[0] != g_cx || g_vc_vp[1] != g_cy ||
-        g_vc_vp[2] != g_hw || g_vc_vp[3] != g_hh) {
+    if (!g_vc_vp_valid) {
         of_gpu_object_state_t os;
         memset(&os, 0, sizeof(os));
         os.xcenter   = (int32_t)lrintf(g_cx);
@@ -1161,11 +1450,24 @@ void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
         os.near_clip = 256;
         os.rows      = 3;
         of_gpu_set_object_state(&os);
+        g_geometry_matrix_valid=0;
         g_vc_words += 27;              /* 0x50: 1 header + 26 payload */
         g_vc_vp[0] = g_cx; g_vc_vp[1] = g_cy;
         g_vc_vp[2] = g_hw; g_vc_vp[3] = g_hh;
         g_vc_vp_valid = 1;
     }
+
+#ifndef OF_PC
+    /* One reservation preserves the same ordered 0x56 loads and 0x54 draw.
+     * Material and viewport commands above have already been staged. */
+    /* gfx_gpu_vtx_cache_begin already proves both VERT_TRI and CLIP_LOAD.
+     * Its only caller invokes this routine after that eligibility check. */
+    const unsigned dirty_count = (dirty_mask & 1u) + ((dirty_mask >> 1) & 1u)
+                               + ((dirty_mask >> 2) & 1u);
+    const unsigned packet_words = 9u * dirty_count + 2u;
+    _gpu_stream_reserve_words(packet_words);
+    uint32_t *packet = _gpu_ring_claim();
+#endif
 
     /* w PRE-SCALE (hardware-verified fix for misplaced distant triangles):
      * the GPU's reciprocal is INTEGER — zi = floor(2^32 / w_q16) — and its
@@ -1197,6 +1499,32 @@ void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
         float df = v[k].w_inv * 1073741824.0f;   /* 1/w * 2^30 */
         if (df < 1.0f) df = 1.0f;
         else if (df > 2147483520.0f) df = 2147483520.0f;
+#ifndef OF_PC
+        {
+            int32_t qx = (int32_t)lrintf(v[k].cx * (65536.0f * VC_W_PRESCALE));
+            int32_t qy = (int32_t)lrintf(v[k].cy * (65536.0f * VC_W_PRESCALE));
+            int32_t qw = (int32_t)lrintf(v[k].cw * (65536.0f * VC_W_PRESCALE));
+            int32_t qu = (int32_t)lrintf(v[k].u * 65536.0f);
+            int32_t qv = (int32_t)lrintf(v[k].v * 65536.0f);
+            uint32_t qd = v[k].use_exact_depth ? v[k].exact_depth : (uint32_t)lrintf(df);
+#if defined(__riscv)
+            /* Expose independent conversions together before their dependent
+             * stores, hiding the FPU-to-integer result latency. No arithmetic
+             * or conversion mode changes; this emits no instructions. */
+            __asm__ volatile ("" : "+r"(qx), "+r"(qy), "+r"(qw),
+                                  "+r"(qu), "+r"(qv), "+r"(qd));
+#endif
+            *packet++ = ((uint32_t)GPU_CMD_LOAD_VERT_CLIP << 24) | 8u;
+            *packet++ = (uint32_t)(slot[k] & 0x1fu);
+            *packet++ = (uint32_t)qx;
+            *packet++ = (uint32_t)qy;
+            *packet++ = (uint32_t)qw;
+            *packet++ = (uint32_t)qu;
+            *packet++ = (uint32_t)qv;
+            *packet++ = (uint32_t)rgb;
+            *packet++ = qd;
+        }
+#else
         of_gpu_load_vert_clip(slot[k],
                               (int32_t)lrintf(v[k].cx * (65536.0f * VC_W_PRESCALE)),
                               (int32_t)lrintf(v[k].cy * (65536.0f * VC_W_PRESCALE)),
@@ -1204,12 +1532,23 @@ void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
                               (int32_t)lrintf(v[k].u * 65536.0f),
                               (int32_t)lrintf(v[k].v * 65536.0f),
                               rgb,
-                              (uint32_t)lrintf(df));
+                              v[k].use_exact_depth ? v[k].exact_depth : (uint32_t)lrintf(df));
+#endif
         g_vc_words += 9;                   /* 0x56: 1 header + 8 payload */
         g_vc_loads++;
     }
 
+#ifndef OF_PC
+    {
+        *packet++ = ((uint32_t)GPU_CMD_DRAW_INDEXED_TRI << 24) | 1u;
+        *packet++ = ((uint32_t)(slot[2] & 0x1fu) << 10)
+                  | ((uint32_t)(slot[1] & 0x1fu) << 5)
+                  | (uint32_t)(slot[0] & 0x1fu);
+    }
+    _gpu_ring_commit(packet_words);
+#else
     of_gpu_draw_indexed_tri(slot[0], slot[1], slot[2]);
+#endif
     g_vc_words += 2;                       /* 0x54: 1 header + 1 payload */
     g_vc_tris_cached++;
 
@@ -1221,6 +1560,210 @@ void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
     }
 }
 
+/* Known-index CPU run: same per-triangle packet arithmetic and order. */
+void gfx_gpu_vtx_cache_batch(const struct gfx_vc_prepared vertices[32],
+                             const uint32_t *jobs, unsigned count, uint8_t alpha) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
+    /* The shared emitter checks material changes and dynamic draw fields
+     * before building state. Every path still passes through that one memo. */
+    g_cd_active = 0;      /* eligible => never the texel*C+D class */
+    g_subpix_tri = 1;     /* viewport Y constants are scaled to Q12.4 */
+    g_surf_alpha = alpha;
+    emit_tri_state(g_vc_textured);
+
+    /* X projection returns Q12.4. Scaling both Y viewport constants by 16
+     * gives matching subpixel precision without changing the command ABI. */
+    if (!g_vc_vp_valid) {
+        of_gpu_object_state_t os;
+        memset(&os, 0, sizeof(os));
+        os.xcenter   = (int32_t)lrintf(g_cx);
+        os.ycenter   = (int32_t)lrintf(g_cy * 16.0f);
+        os.xscale    = (int32_t)lrintf(g_hw);
+        os.yscale    = (int32_t)lrintf(g_hh * 16.0f);
+        os.near_clip = 256;
+        os.rows      = 3;
+        of_gpu_set_object_state(&os);
+        g_geometry_matrix_valid=0;
+        g_vc_words += 27;              /* 0x50: 1 header + 26 payload */
+        g_vc_vp[0] = g_cx; g_vc_vp[1] = g_cy;
+        g_vc_vp[2] = g_hw; g_vc_vp[3] = g_hh;
+        g_vc_vp_valid = 1;
+    }
+
+    /* No state mutation occurs inside this bounded CPU-only run. */
+    for (unsigned tri = 0; tri < count; ++tri) {
+        const uint32_t job = jobs[tri];
+        const uint8_t slot[3] = {job & 31u, (job >> 5) & 31u, (job >> 10) & 31u};
+        const unsigned dirty_mask = (job >> 15) & 7u;
+#ifndef OF_PC
+    /* One reservation preserves the same ordered 0x56 loads and 0x54 draw.
+     * Material and viewport commands above have already been staged. */
+    /* gfx_gpu_vtx_cache_begin already proves both VERT_TRI and CLIP_LOAD.
+     * Its only caller invokes this routine after that eligibility check. */
+    const unsigned dirty_count = (dirty_mask & 1u) + ((dirty_mask >> 1) & 1u)
+                               + ((dirty_mask >> 2) & 1u);
+    const unsigned packet_words = 9u * dirty_count + 2u;
+    _gpu_stream_reserve_words(packet_words);
+    uint32_t *packet = _gpu_ring_claim();
+#endif
+
+    /* The front end has quantized each unique dirty slot once. Keep the
+     * original per-corner dirty mask: duplicate slots still produce duplicate
+     * load commands in precisely the same place in the stream. */
+    for (int k = 0; k < 3; k++) {
+        if (!(dirty_mask & (1u << k))) continue;
+        const struct gfx_vc_prepared *vtx = &vertices[slot[k]];
+#ifndef OF_PC
+        *packet++ = ((uint32_t)GPU_CMD_LOAD_VERT_CLIP << 24) | 8u;
+        *packet++ = (uint32_t)(slot[k] & 0x1fu);
+        *packet++ = (uint32_t)vtx->x;
+        *packet++ = (uint32_t)vtx->y;
+        *packet++ = (uint32_t)vtx->w;
+        *packet++ = (uint32_t)vtx->u;
+        *packet++ = (uint32_t)vtx->v;
+        *packet++ = vtx->rgb;
+        *packet++ = vtx->depth;
+#else
+        of_gpu_load_vert_clip(slot[k], vtx->x, vtx->y, vtx->w,
+                              vtx->u, vtx->v, (uint16_t)vtx->rgb, vtx->depth);
+#endif
+        g_vc_words += 9;
+        g_vc_loads++;
+    }
+
+#ifndef OF_PC
+    {
+        *packet++ = ((uint32_t)GPU_CMD_DRAW_INDEXED_TRI << 24) | 1u;
+        *packet++ = ((uint32_t)(slot[2] & 0x1fu) << 10)
+                  | ((uint32_t)(slot[1] & 0x1fu) << 5)
+                  | (uint32_t)(slot[0] & 0x1fu);
+    }
+    _gpu_ring_commit(packet_words);
+#else
+    of_gpu_draw_indexed_tri(slot[0], slot[1], slot[2]);
+#endif
+    g_vc_words += 2;                       /* 0x54: 1 header + 1 payload */
+    g_vc_tris_cached++;
+
+    /* Keep the GPU fed on long cached-only runs (the legacy path kicks once
+     * per material batch; match that cadence without a per-tri doorbell). */
+    if (++g_vc_kick >= 32u) {
+        g_vc_kick = 0;
+        of_gpu_kick();
+    }
+    }
+}
+
+/* Raw geometry path. Reuses the existing ring/cache and material emitter;
+ * never waits for a transform result or fences the rasterizer per vertex. */
+void gfx_gpu_geometry_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
+                         unsigned dirty, const int16_t *pos[3],
+                         const int32_t *matrix[3], const uint32_t serial[3], unsigned cull) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
+#ifndef OF_PC
+    g_cd_active=0;g_subpix_tri=1;g_surf_alpha=v[0].a;
+    emit_tri_state(g_vc_textured);
+    for(unsigned k=0;k<3;) {
+        if(!(dirty&(1u<<k))) {k++;continue;}
+        if(!g_geometry_matrix_valid || serial[k]!=g_geometry_serial
+            || !g_vc_vp_valid || g_vc_vp[0]!=g_cx || g_vc_vp[1]!=g_cy
+            || g_vc_vp[2]!=g_hw || g_vc_vp[3]!=g_hh) {
+            of_gpu_object_state_t os={0};
+            memcpy(os.matrix,matrix[k],12*sizeof(int32_t));
+            os.xcenter=(int32_t)lrintf(g_cx);os.ycenter=(int32_t)lrintf(g_cy*16.0f);
+            os.xscale=(int32_t)lrintf(g_hw);os.yscale=(int32_t)lrintf(g_hh*16.0f);
+            os.near_clip=256;os.rows=3;
+            of_gpu_set_object_state(&os);
+            g_geometry_serial=serial[k];
+            g_geometry_matrix_valid=1;g_vc_vp_valid=1;
+            g_vc_vp[0]=g_cx;g_vc_vp[1]=g_cy;g_vc_vp[2]=g_hw;g_vc_vp[3]=g_hh;
+            g_vc_words+=27;
+        }
+        unsigned indices[3],n=0,end=k;
+        for(;end<3;end++) if(dirty&(1u<<end)) {
+            if(serial[k]!=serial[end])break;
+            indices[n++]=end;
+        }
+        _gpu_cmd_header(0x59,5*n);
+        uint32_t *w=_gpu_ring_claim();
+        for(unsigned j=0;j<n;j++) {
+            unsigned i=indices[j];
+            uint16_t rgb=g_vc_rgb_input<0?0xffff:rgba_to_565(v[i].r,v[i].g,v[i].b);
+            *w++=slot[i];
+            *w++=(uint16_t)pos[i][0]|((uint32_t)(uint16_t)pos[i][1]<<16);
+            *w++=(uint16_t)pos[i][2]|((uint32_t)rgb<<16);
+            *w++=(uint32_t)(int32_t)lrintf(v[i].u*65536.0f);
+            *w++=(uint32_t)(int32_t)lrintf(v[i].v*65536.0f);
+        }
+        _gpu_ring_commit(5*n);g_vc_words+=1+5*n;g_vc_loads+=n;
+        k=end;
+    }
+    _gpu_cmd_header(0x5b,1);
+    uint32_t *w=_gpu_ring_claim();
+    *w=slot[0]|((uint32_t)slot[1]<<5)|((uint32_t)slot[2]<<10)|((cull&3u)<<15);
+    _gpu_ring_commit(1);g_vc_words+=2;g_vc_tris_cached++;
+    if(++g_vc_kick>=32u) {g_vc_kick=0;of_gpu_kick();}
+#endif
+}
+
+/* Reserve the entire run once. Matrix changes and 1..3-vertex raw loads keep
+ * their existing ABI; only CPU staging overhead and redundant headers shrink.
+ * Bounds: <=32 uploads, <=64 triangles, at most 1184 words (<4095 ring words). */
+void gfx_gpu_geometry_batch(const struct gfx_geometry_upload *restrict upload, unsigned count,
+                            const uint32_t *restrict triangles, unsigned triangle_count,
+                            uint8_t alpha) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
+#ifndef OF_PC
+    g_cd_active=0; g_subpix_tri=1; g_surf_alpha=alpha;
+    emit_tri_state(g_vc_textured);
+    int valid=g_geometry_matrix_valid && g_vc_vp_valid
+        && g_vc_vp[0]==g_cx && g_vc_vp[1]==g_cy
+        && g_vc_vp[2]==g_hw && g_vc_vp[3]==g_hh;
+    uint32_t serial=g_geometry_serial;
+    unsigned words=2*triangle_count;
+    unsigned groups[32], group_count=0;
+    for(unsigned i=0;i<count;) {
+        unsigned n=1;
+        while(n<3 && i+n<count && upload[i+n].serial==upload[i].serial)n++;
+        unsigned bind=!valid || serial!=upload[i].serial;
+        groups[group_count++]=n|(bind<<8);
+        words+=1+5*n+27*bind;
+        serial=upload[i].serial; valid=1; i+=n;
+    }
+    _gpu_stream_reserve_words(words);
+    uint32_t *restrict w=_gpu_ring_claim();
+    unsigned i=0;
+    for(unsigned group=0;group<group_count;group++) {
+        unsigned n=groups[group]&255u;
+        if(groups[group]&256u) {
+            *w++=0x5000001au;
+            for(unsigned k=0;k<12;k++)*w++=(uint32_t)upload[i].matrix[k];
+            for(unsigned k=0;k<8;k++)*w++=0;
+            *w++=(uint32_t)(int32_t)lrintf(g_cx);
+            *w++=(uint32_t)(int32_t)lrintf(g_cy*16.0f);
+            *w++=(uint32_t)(int32_t)lrintf(g_hw);
+            *w++=(uint32_t)(int32_t)lrintf(g_hh*16.0f);
+            *w++=256; *w++=3;
+        }
+        *w++=0x59000000u+5*n;
+        for(unsigned j=0;j<n;j++,i++) {
+            for(unsigned k=0;k<5;k++)*w++=upload[i].words[k];
+        }
+    }
+    for(unsigned j=0;j<triangle_count;j++) {
+        *w++=0x5b000001u; *w++=triangles[j];
+    }
+    _gpu_ring_commit(words);
+    if(count) {
+        g_geometry_serial=serial; g_geometry_matrix_valid=1; g_vc_vp_valid=1;
+        g_vc_vp[0]=g_cx; g_vc_vp[1]=g_cy; g_vc_vp[2]=g_hw; g_vc_vp[3]=g_hh;
+    }
+    g_vc_words+=words; g_vc_loads+=count; g_vc_tris_cached+=triangle_count;
+    g_vc_kick+=triangle_count;
+    if(g_vc_kick>=32u) {g_vc_kick=0;of_gpu_kick();}
+#endif
+}
+
 /* Match the GPU's quantization, reciprocal and signed shifts on both axes.
  * Do not reconstruct clip coordinates from NDC: that round trip can change a
  * shared vertex at a rounding boundary. */
@@ -1228,7 +1771,8 @@ void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
  * with one RV32 division, correcting the UINT32_MAX numerator exactly. */
 static inline uint32_t gpu_clip_reciprocal(uint32_t den) {
     uint32_t q = UINT32_MAX / den;
-    return q + (UINT32_MAX - q * den == den - 1u);
+    /* 2^32 is divisible by den exactly when nonzero den is a power of two. */
+    return q + ((den & (den - 1u)) == 0u);
 }
 
 static void gpu_project_clip(float cx, float cy, float cw, int16_t *x, int16_t *y) {
@@ -1239,16 +1783,93 @@ static void gpu_project_clip(float cx, float cy, float cw, int16_t *x, int16_t *
     uint32_t recip = gpu_clip_reciprocal(den);
     int32_t rx = (int32_t)(((int64_t)xq * recip) >> 16);
     int32_t ry = (int32_t)(((int64_t)yq * recip) >> 16);
-    int64_t sx = (int32_t)lrintf(g_cx) * 16LL
-               + (((int64_t)(int32_t)lrintf(g_hw) * rx) >> 12);
-    int64_t sy = (int32_t)lrintf(g_cy * 16.0f)
-               - (((int64_t)(int32_t)lrintf(g_hh * 16.0f) * ry) >> 16);
+    int64_t sx = g_clip_cx * 16LL
+               + (((int64_t)g_clip_hw * rx) >> 12);
+    int64_t sy = g_clip_cy
+               - (((int64_t)g_clip_hh * ry) >> 16);
     *x = sx < -32768 ? -32768 : sx > 32767 ? 32767 : (int16_t)sx;
     *y = sy < -32768 ? -32768 : sy > 32767 ? 32767 : (int16_t)sy;
 }
 
+
+/* Fixed-record fallback for the same simple material class as 0x54. This
+ * preserves the existing screen-space 0x4E packet, including its per-triangle
+ * perspective scale and explicit depth. C+D, decals, XLU and alpha-mask
+ * materials keep using gpu_draw_triangles and its complete combiner logic. */
+void gfx_gpu_draw_direct_records(const struct gfx_vc_vtx *vertices,
+                                 size_t num_tris) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
+    if (!g_has_gpu || !g_cur_shader || num_tris == 0) return;
+    const int textured = g_vc_textured;
+    if (textured) g_cd_fallbacks++;
+    g_cd_active = 0;
+    g_subpix_tri = 1;
+    for (size_t tri = 0; tri < num_tris; tri++) {
+        const struct gfx_vc_vtx *v = vertices + 3 * tri;
+        int16_t x[3], y[3];
+        int32_t s[3], t[3], zi[3], depth[3];
+        uint16_t rgb[3];
+        /* Other material state and texture ownership stay fixed inside
+         * this batch. Bind/mark the texture on its first triangle and repeat
+         * only when the per-triangle alpha changes. */
+        if (tri == 0 || g_surf_alpha != v[0].a) {
+            g_surf_alpha = v[0].a;
+            emit_tri_state(textured);
+        }
+
+        /* Same operation order, comparisons and rounding as the legacy loop.
+         * In particular, do not use the cached-slot reciprocal for zi. */
+        float zscale = (float)ZI_SCALE;
+        if (textured) {
+            float m = 0.0f;
+            for (int k = 0; k < 3; k++) {
+                float a3 = fabsf(v[k].w_inv);
+                float a4 = fabsf(v[k].u * v[k].w_inv);
+                float a5 = fabsf(v[k].v * v[k].w_inv);
+                if (a3 > m) m = a3;
+                if (a4 > m) m = a4;
+                if (a5 > m) m = a5;
+            }
+            if (m > 0.0f) zscale = ZI_DERIVE_TARGET / m;
+            if (zscale < 1.0f) zscale = 1.0f;
+        }
+        for (int k = 0; k < 3; k++) {
+            gpu_project_clip(v[k].cx, v[k].cy, v[k].cw, &x[k], &y[k]);
+            int z = (int)lrintf(v[k].w_inv * (65536.0f * zscale));
+            if (z < 1) z = 1;
+            zi[k] = z;
+            float df = v[k].w_inv * 1073741824.0f;
+            if (df < 1.0f) df = 1.0f;
+            else if (df > 2147483520.0f) df = 2147483520.0f;
+            depth[k] = (int32_t)lrintf(df);
+            if (textured) {
+                s[k] = (int32_t)lrintf(v[k].u * 65536.0f);
+                t[k] = (int32_t)lrintf(v[k].v * 65536.0f);
+            } else {
+                s[k] = t[k] = 0;
+            }
+            rgb[k] = (g_vc_rgb_input < 0) ? 0xFFFF
+                      : rgba_to_565(v[k].r, v[k].g, v[k].b);
+        }
+        of_gpu_draw_vert_tri_rgb(x, y, s, t, zi, rgb, gpu_q29_word(zi),
+                                 depth, NULL);
+        g_vc_words += 18u;
+    }
+    g_vc_tris_legacy += (uint32_t)num_tris;
+    of_gpu_kick();
+}
+
+extern bool gfx_gpu_direct_batch;
 static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
                                size_t buf_vbo_num_tris) {
+    /* The caller's union contains live gfx_vc_vtx objects in direct mode.
+     * The float pointer carries their aligned address; no float is read. */
+    if (gfx_gpu_direct_batch) {
+        gfx_gpu_draw_direct_records((const struct gfx_vc_vtx *)(const void *)buf_vbo,
+                                    buf_vbo_num_tris);
+        return;
+    }
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
     if (!g_has_gpu || !g_cur_shader || buf_vbo_num_tris == 0)
         return;
 
@@ -1403,7 +2024,8 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
              * perspective-capped zi above) -> ~10x better far-depth precision.
              * The cached path sends the SAME (1/w)*2^30 value in its 0x56 slot
              * word (FIX E), so both populations z-compare consistently. */
-            float df = wi * 1073741824.0f;      /* 1/w * 2^30 */
+            float df = (tv && (tv->depth_mask&(1u<<k)))
+                     ? (float)tv->exact_depth[k] : wi * 1073741824.0f;
             /* Decal (G_ZMODE_DEC: shadows, signs, painting frames) sits on a
              * coplanar surface — bias it toward the camera (larger 1/w = nearer)
              * so it reliably wins the z-test instead of z-fighting/popping.
@@ -1411,7 +2033,8 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
             if (g_decal) df *= DECAL_Z_BIAS;
             if (df < 1.0f) df = 1.0f;
             else if (df > 2147483520.0f) df = 2147483520.0f;
-            depth[k] = (int32_t)lrintf(df);
+            depth[k] = (tv && (tv->depth_mask&(1u<<k)) && !g_decal)
+                     ? (int32_t)tv->exact_depth[k] : (int32_t)lrintf(df);
 
             float cr = 255.0f, cg = 255.0f, cb = 255.0f;
             if (has_color) {
@@ -1515,6 +2138,7 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
  * ================================================================ */
 
 static void gpu_fill_rect(int x0, int y0, int x1, int y1, const uint8_t *rgba) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
     if (!g_has_gpu) return;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
@@ -1558,6 +2182,7 @@ static void gpu_fill_rect(int x0, int y0, int x1, int y1, const uint8_t *rgba) {
 
 static void gpu_tex_rect(int x0, int y0, int x1, int y1, float u0, float v0,
                          float dudx, float dvdy, const uint8_t *rgba) {
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
     if (!g_has_gpu || !g_cur_tex[0] || !g_cur_tex[0]->ci8) return;
     if (x1 <= x0 || y1 <= y0) return;
 
@@ -1656,10 +2281,13 @@ static void gpu_start_frame(void) {
      * frame returns from gfx_run before both this and the present, so the
      * pending flag simply carries to the next rendered frame. */
     if (g_flip_pending) {
+        {
+        SM64_PERF_SCOPE(SM64_PERF_WAIT);
         PROF_ACQ_BEGIN();
         gpu_wait_flip_fence(g_flip_token);
         g_draw_idx = of_video_acquire_next(g_draw_idx, g_flip_token);
         PROF_ACQ_END();
+        }
         g_draw_fb = (uint32_t)(uintptr_t)of_video_buffer_addr(g_draw_idx);
         g_flip_pending = 0;
         if (!g_fb_active) {
@@ -1667,10 +2295,12 @@ static void gpu_start_frame(void) {
             of_video_set_display_mode(OF_DISPLAY_FRAMEBUFFER);
         }
     }
+    /* Natural unsigned wrap: unlike g_tex_epoch, zero is a valid serial.
+     * Dropped frames do not enter this function and do not age the cooldown. */
+    ++g_cram_vertex_frame;
     if (++g_tex_epoch == 0) {
         g_tex_epoch = 1;
-        for (uint32_t i = 0; i < g_tex_count; i++)
-            g_tex[i].slot_epoch[0] = g_tex[i].slot_epoch[1] = 0;
+        gpu_tex_clear_epochs();
     }
     g_st_cache_valid = 0;   /* draw buffer rotated; force a fresh tri-state
                              * (shared memo: covers BOTH 0x4A emit paths) */
@@ -1687,6 +2317,7 @@ static void gpu_start_frame(void) {
 #ifndef GFX_GPU_CLEAR_COLOR
 #define GFX_GPU_CLEAR_COLOR 0
 #endif
+    SM64_PERF_SCOPE(SM64_PERF_SEND);
     static uint8_t cleared_bufs;
     if (GFX_GPU_CLEAR_COLOR || !(cleared_bufs & (1u << (g_draw_idx & 7)))) {
         cleared_bufs |= (uint8_t)(1u << (g_draw_idx & 7));
@@ -1699,10 +2330,15 @@ static void gpu_start_frame(void) {
     of_gpu_kick_now();
 }
 
-static void gpu_end_frame(void)    { if (g_has_gpu) of_gpu_kick(); }
+static void gpu_end_frame(void)    {
+    SM64_PERF_SCOPE(SM64_PERF_SEND); if (g_has_gpu) of_gpu_kick(); }
 static void gpu_finish_render(void) { }
 static void gpu_shutdown(void) {
-    if (g_has_gpu) of_gpu_shutdown();
+    if (g_has_gpu) {
+        of_gpu_shutdown(); /* drains all draws before restoring route */
+        _of_gpu_route_fast_tex(0);
+        g_fast_tex_active = 0;
+    }
     while (g_extra_shaders) {
         struct ShaderProgram *next = g_extra_shaders->next;
         free(g_extra_shaders);

@@ -22,6 +22,7 @@
 
 #include "of.h"
 #include "of_input.h"
+#include "perf_pocket.h"
 
 /* Analog dead zone in of_input's int16 stick range (~7.3%). */
 #define DEADZONE 2400
@@ -90,7 +91,7 @@ static void controller_of_read(OSContPad *pad) {
     of_input_poll();
     of_input_state(0, &st);
 
-    uint32_t b = st.buttons;
+    uint32_t b = sm64_perf_input(st.buttons);
 
     /* Face buttons, on the Pocket's SNES-style diamond (X top, Y left,
      * A right, B bottom):

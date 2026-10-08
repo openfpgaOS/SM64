@@ -58,6 +58,8 @@ struct gfx_vc_vtx {
     float u, v;           /* final tile-relative texels (0 when untextured) */
     uint8_t r, g, b;      /* resolved shade input, 0..255 (unused when white) */
     uint8_t a;            /* resolved surface alpha (v[0] only is consumed) */
+    uint32_t exact_depth;
+    uint8_t use_exact_depth;
 };
 
 /* Preserve clip coordinates for every fallback triangle. Shared vertices must
@@ -66,12 +68,44 @@ struct gfx_vc_vtx {
 struct gfx_vc_true_xyw {
     float x[3], y[3], w[3];
     uint8_t valid;
+    uint32_t exact_depth[3];
+    uint8_t depth_mask;
 };
 extern struct gfx_vc_true_xyw gfx_vc_true[GFX_VC_MAX_BUFFERED];
 
 int  gfx_gpu_vtx_cache_begin(int *rgb_input, int *alpha_input);
 void gfx_gpu_vtx_cache_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
                            unsigned dirty_mask);
+/* GPU-ready words after the load command header and slot number.
+ * Only the bounded CPU run uses these; clipped/direct records stay floats. */
+struct gfx_vc_prepared {
+    int32_t x, y, w, u, v;
+    uint32_t rgb, depth;
+};
+
+/* CPU-only unchanged-state run. Each job packs slots at bits0/5/10 and
+ * its ORIGINAL per-corner dirty mask at bit15. Only dirty payloads are read.
+ * Caller keeps material, viewport, alpha and all32slots fixed during the run. */
+void gfx_gpu_vtx_cache_batch(const struct gfx_vc_prepared vertices[32],
+                             const uint32_t *jobs, unsigned count, uint8_t alpha);
+/* Private immutable cached ELF Vtx source to LOD5 CRAM byte offset.
+ * Caller must drain LOAD before a miss can upload; zero returns CPU fallback. */
+int gfx_gpu_cram_vertex_source(const void *source,unsigned count,uint32_t *offset);
+int gfx_gpu_geometry_enabled(void);
+void gfx_gpu_geometry_tri(const struct gfx_vc_vtx v[3], const uint8_t slot[3],
+                         unsigned dirty, const int16_t *pos[3],
+                         const int32_t *matrix[3], const uint32_t serial[3], unsigned cull);
+
+/* Software batching uses the existing 1..3-vertex 0x59 commands. The caller
+ * packs each dirty slot once and preserves triangle order and surface alpha. */
+struct gfx_geometry_upload {
+    uint32_t words[5];
+    const int32_t *matrix;
+    uint32_t serial;
+};
+void gfx_gpu_geometry_batch(const struct gfx_geometry_upload *upload, unsigned count,
+                            const uint32_t *triangles, unsigned triangle_count,
+                            uint8_t alpha);
 
 /* Per-frame wire-cost counters (reset on read, like gpu_ring_prof_get):
  * words = ring words emitted by the draw path (0x4A/0x50/0x4E/0x4B/0x56/0x54),

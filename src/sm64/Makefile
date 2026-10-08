@@ -44,6 +44,23 @@ BUILD  = $(SM64)/build/us_pocket
 # nothing derived from a ROM — is distributed with this project.
 ASSET_BLOBS ?=
 PROFILE ?= 0
+# Low-overhead hardware snapshots, opened with Select+L+R. The detailed UART
+# profiler remains separate: its per-triangle timers perturb GPU traffic.
+PERF_DIAG ?= 1
+ifeq ($(PROFILE),1)
+override PERF_DIAG := 0
+endif
+GEOMETRY ?= 1
+GEOMETRY_REFERENCE ?= 0
+ifeq ($(GEOMETRY_REFERENCE),1)
+OBJ_DIR := $(ROOT)/.obj/sm64-geometry-reference
+endif
+ifeq ($(GEOMETRY),0)
+OBJ_DIR := $(ROOT)/.obj/sm64-geometry-off
+endif
+ifeq ($(PERF_DIAG),1)
+OBJ_DIR := $(OBJ_DIR)-perfdiag
+endif
 
 # ── Asset extraction (baserom.us.z64 → PNG / AIFF / M64 / BIN) ────────
 # GNU make expands every $(wildcard ...) below while it PARSES this file, so
@@ -157,7 +174,8 @@ OF_SRCS = pocket/main_of.c \
           pocket/wm_pocket.c \
           pocket/controller_pocket.c \
           pocket/audio_pocket.c \
-          pocket/fx32_mtx.c
+          pocket/fx32_mtx.c \
+          pocket/perf_pocket.c
 
 SRCS = $(ENGINE_SRCS) $(GAME_SRCS) $(AUDIO_SRCS) $(MENU_SRCS) $(BUFFER_SRCS) \
        $(GODDARD_SRCS) $(PC_SRCS) $(ULTRA_SRCS) $(LEVEL_SRCS) $(ACTOR_SRCS) \
@@ -183,7 +201,8 @@ CFLAGS += -std=gnu99 -fcommon -fno-strict-aliasing -fwrapv
 CFLAGS += -O3 -ffast-math -fno-math-errno -fno-trapping-math
 CFLAGS += -fsingle-precision-constant
 CFLAGS += -falign-loops=8
-CFLAGS += -DSM64_PROFILE=$(PROFILE)
+CFLAGS += -DSM64_PROFILE=$(PROFILE) -DSM64_PERF_DIAG=$(PERF_DIAG)
+CFLAGS += -DGFX_GPU_GEOMETRY=$(GEOMETRY) -DGFX_GPU_GEOMETRY_REFERENCE=$(GEOMETRY_REFERENCE)
 CFLAGS += -DVERSION_US -DNON_MATCHING -DAVOID_UB -D_LANGUAGE_C \
           -DF3DEX_GBI_2E -DNO_SEGMENTED_MEMORY -DWIDESCREEN=0 \
           -DENABLE_SOFTRAST -DTARGET_OPENFPGA
@@ -206,9 +225,21 @@ include $(SDK_DIR)/sdk.mk
 # Track renderer ABI/header changes and compiler flags locally. The vendored
 # SDK's object rules otherwise only depend on the C source timestamp.
 SDK_CFLAGS += -MMD -MP
-# Schedule the unchanged RV32 instruction set for a dual-issue pipeline.
-SDK_CFLAGS += -mtune=sifive-7-series
+# Schedule the unchanged RV32 instruction set for a single-issue pipeline.
+SDK_CFLAGS += -mtune=sifive-5-series
 $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ): Makefile
+# Frozen edge profiles apply only to the qualified normal Pocket renderer.
+# GCC hashes its auxiliary filename into static-function profile IDs. Preserve
+# this original identity only as an opaque lookup key below the local pgo tree;
+# -MF keeps dependency outputs local. No file at the key's absolute path is used.
+ifeq ($(PROFILE)$(PERF_DIAG)$(GEOMETRY)$(GEOMETRY_REFERENCE),0010)
+SM64_RENDERER_PGO_DIR := $(CURDIR)/pgo
+SM64_RENDERER_PGO_KEY := /home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/
+SM64_RENDERER_PGO_OBJS := $(foreach name,gfx_pc gfx_gpu,$(call sdk_app_object,$(SRC)/pc/gfx/$(name).c))
+$(SM64_RENDERER_PGO_OBJS): CFLAGS += -fprofile-use=$(SM64_RENDERER_PGO_DIR) -dumpdir $(SM64_RENDERER_PGO_KEY) -MF $(@:.o=.d) -fprofile-partial-training -Werror=coverage-mismatch -Werror=missing-profile -fdump-ipa-profile-details=$(@:.o=.profile.txt)
+$(SM64_RENDERER_PGO_OBJS): $(foreach name,gfx_pc gfx_gpu,$(SM64_RENDERER_PGO_DIR)$(SM64_RENDERER_PGO_KEY)$(name).gcda)
+endif
+
 # Goddard's float sine/cosine kernel needs strict IEEE evaluation: its
 # two-step range reduction must not be reassociated, and nothing may fuse
 # into the CPU's reduced-accuracy FMA (see gd_trig_openfpga.c).

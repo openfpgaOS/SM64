@@ -89,7 +89,27 @@ static void record_rgb(const int16_t x[3], const int16_t y[3],
 #define of_gpu_draw_vert_tri record_pal
 #define of_gpu_set_object_state record_object
 #include "gfx/gfx_pc.c"
+/* Production compiles these as separate translation units. Do not leak the
+ * frontend's private aliases into backend declarations in this host harness. */
+#undef gfx_gpu_geometry_enabled
+#undef buf_vbo
 #include "gfx/gfx_gpu.c"
+
+/* Direct test calls bypass gfx_run_dl. Reproduce its state-command boundary
+ * invalidation, while consecutive triangle calls still exercise memo reuse. */
+#define gfx_dp_set_combine_mode(...) \
+    (gfx_dl_invalidate_material(), gfx_dp_set_combine_mode(__VA_ARGS__))
+#define gfx_dp_set_env_color(...) \
+    (gfx_dl_invalidate_material(), gfx_dp_set_env_color(__VA_ARGS__))
+#define gfx_dp_set_prim_color(...) \
+    (gfx_dl_invalidate_material(), gfx_dp_set_prim_color(__VA_ARGS__))
+#define gfx_sp_movemem(...) \
+    (gfx_dl_invalidate_material(), gfx_sp_movemem(__VA_ARGS__))
+/* This test changes the backend directly instead of a SETOTHERMODE command. */
+#define gpu_set_zmode_decal(...) \
+    (gfx_dl_invalidate_material(), gpu_set_zmode_decal(__VA_ARGS__))
+#define gfx_draw_rectangle(...) \
+    (gfx_dl_invalidate_material(), gfx_draw_rectangle(__VA_ARGS__), gfx_dl_invalidate_material())
 
 /* A deterministic timer isolates command output from the host wall clock. */
 unsigned int of_time_us(void) { static unsigned ticks; return ++ticks; }
@@ -147,7 +167,7 @@ static void init(void) {
 }
 static void triangle(unsigned i) {
     gfx_push_triangle(&rsp.loaded_vertices[i%30], &rsp.loaded_vertices[(i%30)+1],
-                      &rsp.loaded_vertices[(i%30)+2]);
+                      &rsp.loaded_vertices[(i%30)+2], false);
 }
 static void trace(void) {
     /* Shared vertices, texture/material changes, viewport/scissor/depth,
@@ -167,7 +187,7 @@ static void trace(void) {
             if (j%19==0) {
                 struct LoadedVertex clipped[3];
                 memcpy(clipped, rsp.loaded_vertices+4, sizeof(clipped));
-                gfx_push_triangle(clipped,clipped+1,clipped+2);
+                gfx_push_triangle(clipped,clipped+1,clipped+2, false);
             }
         }
         gfx_flush();
@@ -198,6 +218,31 @@ static void check_state(void) {
         assert(current_state.subpix_y==g_subpix_tri);
     }
 }
+/* Exercise the real dispatcher too: the direct-call shims above must not
+ * hide a regression in production state-command invalidation. */
+static void check_material_dispatch(void) {
+    Gfx commands[2];
+    gSPEndDisplayList(&commands[0]);
+    triangle_material_ready = true;
+    gfx_run_dl(commands);
+    assert(triangle_material_ready); /* ENDDL alone preserves the memo. */
+    gSPEndDisplayList(&commands[1]);
+    gDPSetEnvColor(&commands[0], 3, 5, 7, 11);
+    gfx_run_dl(commands);
+    assert(!triangle_material_ready && rdp.env_color.r == 3 && rdp.env_color.a == 11);
+    triangle_material_ready = true;
+    gDPSetPrimColor(&commands[0], 0, 0, 13, 17, 19, 23);
+    gfx_run_dl(commands);
+    assert(!triangle_material_ready && rdp.prim_color.g == 17 && rdp.prim_color.a == 23);
+    triangle_material_ready = true;
+    gDPSetCombineMode(&commands[0], G_CC_PRIMITIVE, G_CC_PRIMITIVE);
+    gfx_run_dl(commands);
+    assert(!triangle_material_ready);
+    assert(rdp.combine_mode == (color_comb(0, 0, 0, G_CCMUX_PRIMITIVE) |
+                               (color_comb(0, 0, 0, G_ACMUX_PRIMITIVE) << 12)));
+    puts("material dispatch: real state commands invalidate memo; ENDDL preserves it");
+}
+
 static void check_colors(void) {
     rdp.other_mode_l=Z_UPD;
     gfx_dp_set_combine_mode(color_comb(0,0,0,G_CCMUX_PRIMITIVE),
@@ -337,7 +382,7 @@ static void check_render_fixes(void) {
     struct LoadedVertex v[3]; memcpy(v,rsp.loaded_vertices,sizeof(v));
     v[0].x=17.127f; v[0].y=-34.349f; v[0].w=543.321f; v[0].w_inv=1/v[0].w;
     gfx_flush(); gpu_set_zmode_decal(true);
-    gfx_push_triangle(v,v+1,v+2);
+    gfx_push_triangle(v,v+1,v+2, false);
     assert(gfx_vc_true[0].valid && gfx_vc_true[0].x[0]==v[0].x);
     gfx_flush();
     int16_t x,y; gpu_project_clip(v[0].x,v[0].y,v[0].w,&x,&y);
@@ -413,7 +458,7 @@ static void check_decal_occlusion(void) {
         v[i].y=(120.f-sy[i])/120.f*v[i].w;
         v[i].color=(struct RGBA){255,255,255,255};
     }
-    gfx_push_triangle(v,v+1,v+2);gfx_flush();
+    gfx_push_triangle(v,v+1,v+2, false);gfx_flush();
     /* At (84.5,84.5) the receiving floor is at 1,045,000. A nearer
      * character surface at 1,080,000 must occlude its ground shadow. */
     float z=last_depth[0]+(last_depth[1]-last_depth[0])*(4.5f/32.f)
@@ -512,7 +557,7 @@ static void check_flip_fence_wait(void) {
 
 static void regressions(void) {
     check_clip_reciprocal();
-    check_state(); check_colors(); check_render_fixes(); check_matrices(); check_textures();
+    check_state(); check_material_dispatch(); check_colors(); check_render_fixes(); check_matrices(); check_textures();
     check_flip_fence_wait();
     puts("renderer: material transitions, shared colors/LOD, matrix/light changes and cache wrap passed");
 }

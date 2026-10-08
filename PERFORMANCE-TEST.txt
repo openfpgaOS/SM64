@@ -1,0 +1,80 @@
+Current SM64 performance build (2026-10-08)
+
+The default PERF_DIAG=1 build displays PERF F11 PREP. Play Bob-omb Battlefield
+with the panel hidden, keep the same busy view for at least five seconds, then
+press Select+L+R to freeze the last completed snapshot. Repeat the chord to
+close it. FPS/LCD count rendered frames/presentations; the remaining times
+are milliseconds. LOAD and TRI are sparse sampled entry-point wall times.
+COPY is included in HOST; ring, DMA and fence waits are measured separately.
+Do not subtract sparse LOAD/TRI samples from all-frame HOST/COPY averages.
+
+The qualified normal build has no performance panel and uses frozen renderer
+profiles. From the repository root:
+  make -C src/sm64 -j4 PROFILE=0 PERF_DIAG=0 "$(pwd)/.obj/sm64/app.elf"
+See src/sm64/pgo/README.txt for profile provenance and build requirements.
+The PROFILE=1 UART mode and PERF_DIAG=1 panel mode do not consume those profiles.
+
+Retained normal app SHA-256:
+  fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b
+Current os30 runtime SHA-256:
+  b1083c26b99c063684b411af1299e3b820c69f025ce6ee0003f6d7d4ab93a8e4
+Normal-build reproduction and actual color/depth comparisons are recorded in:
+  ../openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-delivery-v7/
+  ../openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-coupled-v1/
+CPU timing estimates there are modeled, trained and evaluated on the same
+Bob-omb route; they do not establish Pocket FPS or performance on other levels.
+
+--- Historical P3 notes (superseded) ---
+The instructions, backup paths and older-runtime warning below applied to
+the P3 trial only. They do not describe the current default F11 panel/runtime.
+
+SM64 P3 VERT: identify the remaining vertex cost
+
+Play Bob-omb Battlefield with the panel hidden, hold the same slow camera view
+for at least five seconds, then press Select+L+R to freeze the last completed
+two-second snapshot. The same chord closes it. Send the full screen so the
+sample count and vertex route counts are included.
+
+FPS / LCD: rendered frames and presentations per second, over all frames.
+REND: all-frame render time excluding frame acquisition, in milliseconds.
+VERT: sampled vertex time. The next five parts add to VERT, apart from
+independent truncation to 0.1 ms. They are exclusive, not overlapping totals:
+  MATR: matrix commands/MVP multiplication, GPU matrix conversion and cull data.
+  PREP: accelerated-path eligibility, immutable input/bounds cache, frustum
+        checks, slot ownership and accepted raw vertex bookkeeping.
+  ATTR: deferred UV/lighting evaluation and shared light-direction preparation.
+  CPU: the complete ordinary vertex-load fallback loop, including transform,
+       reciprocal, clipping tests, UV, lighting and fog for those vertices.
+  REST: other work previously charged to VERT, including load setup/teardown.
+TRI retains P2's triangle preparation bucket. Late vertex reconstruction inside
+triangles stays in TRI (except nested deferred attributes, as before).
+
+RAW / CPU and OUT / REC are integer vertex counts per sampled frame:
+  RAW: vertices accepted for the accelerated path at load time. Later triangle
+       culling can prevent submission; RAW is not GPU utilization.
+  CPU: vertices evaluated by the ordinary CPU load loop.
+  OUT: vertices in batches deferred because they were entirely offscreen.
+  REC: deferred raw or offscreen vertices later reconstructed for a fallback.
+       This is additional work on previously counted vertices, not a fourth
+       mutually exclusive load route.
+
+SMP: sampled frames. SUM: full sampled render time excluding acquisition.
+One in eight rendered frames is sampled, as in P2. SUM includes the hidden
+non-vertex buckets as well. It can differ from all-frame REND. RING and GEO
+retain their P2 meaning; GEO 1 means enabled, not utilization. The first 30
+snapshot fields preserve P2 layout; P3 appends the five parts and four counts.
+
+This build adds measurement overhead. The model estimates about 1.3% extra CPU
+time versus P2 CACHE; device overhead is not yet measured. The additional
+probes compile completely out with PERF_DIAG=0. The normal loadable app differs
+only in assertion source-line arguments. No rendering math or FPGA changes.
+
+Copy only build/pocket/sm64/Assets/sm64/common/sm64.elf to
+Assets/sm64/common/sm64.elf on the Pocket card, then safely eject.
+Keep the worker and OS already installed. Avoid plain make copy for this
+trial: the local runtime folder still contains an older FPGA bitstream.
+
+Rollback source/app/package:
+  .obj/vertex-perf-backup-20261004/restore.py
+To restore only the Pocket app, copy that backup's packaged sm64.elf to
+Assets/sm64/common/sm64.elf on the SD card.

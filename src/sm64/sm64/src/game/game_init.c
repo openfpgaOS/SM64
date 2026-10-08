@@ -20,6 +20,9 @@
 #include "segment_symbols.h"
 #include "thread6.h"
 #include <prevent_bss_reordering.h>
+#ifdef TARGET_OPENFPGA
+#include "pocket/perf_pocket.h"
+#endif
 
 // FIXME: I'm not sure all of these variables belong in this file, but I don't
 // know of a good way to split them
@@ -257,6 +260,9 @@ void end_master_display_list(void) {
         draw_profiler();
     }
 
+#ifdef TARGET_OPENFPGA
+    sm64_perf_draw();
+#endif
     gDPFullSync(gDisplayListHead++);
     gSPEndDisplayList(gDisplayListHead++);
 

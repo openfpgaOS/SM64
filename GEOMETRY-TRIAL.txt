@@ -1,0 +1,73 @@
+HISTORICAL TRIAL - superseded by the current renderer and os30 runtime.
+The commands, artifact hashes, measurements and timing below describe only
+the 2026-10-03 trial. They are retained as development history; they do not
+identify the current checkout or its deployment. See PERFORMANCE-TEST.txt
+for current build modes and the source of the retained validation evidence.
+
+--- Original trial notes ---
+
+SM64 geometry + visibility + depth prefetch - local trial (2026-10-03 UTC)
+
+Copy the rebuilt candidate from the SM64 repository with:
+
+    make -C src/sm64 copy
+
+This version caches immutable model inputs and normal lighting, skips invisible
+batches, defers unused vertex attributes, and uses GPU scissoring within a bounded
+guard band. The os30 bitstream also enables span-start depth prefetch. It retains
+gameplay, world detail, lighting and existing fallback rendering features.
+
+Bob-omb Battlefield estimated CPU work, milliseconds per frame:
+                        Original   Previous batch   This build
+Entrance                  44.01            43.06        36.42
+Leaving entrance          41.14            40.09        34.28
+Field path                39.34            38.38        32.97
+Approaching field         34.85            33.73        29.72
+Camera movement           33.32            32.39        29.04
+Rotated camera            34.01            33.43        31.03
+
+At the entrance: 17.3% less CPU work / 20.9% greater modeled CPU throughput than
+original. Across the full gameplay route: 17.2% greater modeled CPU throughput.
+Combined GPU throughput improves approximately 5-7% against the previous batch
+in sampled gameplay with scanout/audio traffic. These gains cannot be added.
+
+These are separate CPU estimates and RTL GPU workload measurements, NOT measured
+Pocket FPS. CPU audio, real GPU backpressure/overlap, reduced-accuracy hardware
+FMA and other levels are not covered by the CPU model. A 30% whole-game speedup
+has not been demonstrated. Please compare the same busy views on hardware.
+
+Validation: all 721 scene/player/camera records match the original route.
+72 framebuffer/depth comparisons pass across three memory traffic schedules:
+24 against the same-path quantized CPU reference, 24 for the capability-disabled
+fallback against the previous fallback, and 24 with depth prefetch enabled.
+378 GPU acceptance assertions and sanitized boundary/cache/visibility tests pass.
+
+Guard-band clipping changes some edge/texel interpolation relative to the old
+CPU-clipped image. The candidate matches its quantized reference, but is not
+pixel-identical to the original renderer. The fallback images remain identical;
+its CPU estimate is up to 0.6% slower than the previous fallback.
+
+os30 seed 2: 17,918/18,480 ALMs, 307/308 M10Ks, 41/66 DSPs, 1,847/1,848 LABs.
+CPU/GPU/SDRAM remain configured at 100 MHz. Fmax improves 88.47 -> 91.04 MHz;
+setup -1.303 -> -0.984 ns; hold +0.052 -> +0.112 ns. 100 MHz timing remains open.
+One saved-seed fit only; no full sweep. The boot ROM and os.bin pair is unchanged.
+
+Previous batching renderer/runtime backup:
+    .obj/geometry-fast-backup-20261003/
+To restore it (refuses if any candidate file was subsequently changed):
+    python3 .obj/geometry-fast-backup-20261003/restore.py
+    make -C src/sm64
+
+Older backups remain intact. Restore this update before using their restore tools.
+To use the software fallback with the new bitstream:
+    make -C src/sm64 GEOMETRY=0 copy
+Use the default build command again to return to the accelerator.
+
+App SHA-256: 83884ce3d5c9156738cc932f6fc32809a05fc6eebf06aedff640660650a0b7b9
+Bitstream SHA-256: 1e0f7e04a342fb233cfd5074c53c4d5ffa2c787d7b70dfbe9c05776ba44c21e4
+
+Details and reproducible checks:
+    ../openfpgaCore/docs/measurements/sm64-geometry-fast-20261003/results.json
+    ../openfpgaCore/tools/experiments/sm64_geometry_fast_20261003/README.txt
+
+Built and staged locally. No SD-card copy, full seed sweep, or commit performed.

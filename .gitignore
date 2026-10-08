@@ -40,3 +40,15 @@ src/sm64/sm64/build/
 # SM64 desktop smoke-build runtime save state
 src/sm64/sm64.sav
 src/sm64/sm64_save_file.bin
+
+# Python bytecode and local runtime saves
+__pycache__/
+*.py[cod]
+/src/sm64/save:0
+
+# Frozen renderer profiles are required inputs, even below the opaque .obj key.
+/src/sm64/pgo/**
+!/src/sm64/pgo/**/
+!/src/sm64/pgo/README.txt
+!/src/sm64/pgo/home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/gfx_pc.gcda
+!/src/sm64/pgo/home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/gfx_gpu.gcda

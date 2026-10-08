@@ -12,7 +12,11 @@
 #define _LANGUAGE_C
 #endif
 #include <PR/gbi.h>
-
+#ifndef TARGET_OPENFPGA
+#define SM64_PERF_SCOPE(bucket) ((void)0)
+#define SM64_PERF_COUNT(route,count) ((void)0)
+#define SM64_PERF_TOP_SCOPE(bucket) ((void)0)
+#endif
 #include "gfx_pc.h"
 #include "gfx_cc.h"
 #include "gfx_window_manager_api.h"
@@ -23,6 +27,19 @@
 
 #ifdef TARGET_OPENFPGA
 #include "gfx_gpu.h"   /* GPU vertex-cache fast path (0x56/0x54) entry points */
+/* The shipping single-issue os30 uses CPU geometry. Make the accelerator
+ * predicate constant in this translation unit so its unused deferred state
+ * and dispatch checks can disappear. Define this to 1 in BOTH graphics
+ * translation units to restore the optional accelerator renderer. */
+#ifndef GFX_GPU_GEOMETRY_WORKER_APP
+#define GFX_GPU_GEOMETRY_WORKER_APP 0
+#endif
+#if !GFX_GPU_GEOMETRY_WORKER_APP
+#define gfx_gpu_geometry_enabled() 0
+#endif
+#include "pocket/perf_pocket.h"
+#include "game/area.h"
+#include "level_table.h"
 #endif
 
 /* PROFILE=1 enables the detailed counters and UART report. Keep per-triangle
@@ -254,6 +271,26 @@ static struct RSP {
 
     struct LoadedVertex loaded_vertices[MAX_VERTICES + 4];
 } rsp;
+#ifdef TARGET_OPENFPGA
+static uint32_t vertex_state_epoch=1,lighting_epoch=1;
+struct LightingMemo {uint32_t epoch,normal;struct RGBA color;};
+static struct LightingMemo lighting_memo[256];
+
+/* The memo key contains only normal XYZ. Explicit byte packing avoids the
+ * target compiler's small-memcpy stack round trip; retain native-byte-order
+ * behavior on other targets. Lighting and alpha evaluation are unchanged. */
+static inline __attribute__((always_inline)) uint32_t gfx_lighting_normal_key(
+        const uint8_t *cn) {
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    return (uint32_t)cn[0] | ((uint32_t)cn[1] << 8) | ((uint32_t)cn[2] << 16);
+#else
+    uint32_t normal;
+    memcpy(&normal, cn, sizeof(normal));
+    return normal & 0x00ffffffu;
+#endif
+}
+#endif
 
 static struct RDP {
     const uint8_t *palette;
@@ -297,6 +334,8 @@ static struct RenderingState {
 } rendering_state;
 
 struct GfxDimensions gfx_current_dimensions;
+/* Installed with aspect_ratio at frame start, before any display list. */
+static float gfx_vertex_aspect_scale;
 static float ratio_x = 1.f;
 static float ratio_y = 1.f;
 static float inv_ratio_x = 1.f;
@@ -321,7 +360,22 @@ static struct {
 static int vtx_dump_count;  // counts gfx_sp_vertex calls, dump first few
 #endif
 
-static float buf_vbo[MAX_BUFFERED * (26 * 3)]; // 3 vertices in a triangle and 26 values per vtx
+#ifdef TARGET_OPENFPGA
+/* Both representations have the same batch lifetime. The fixed records keep
+ * byte colours and original clip positions; they still emit the exact 0x4E
+ * fallback packet, never an indexed-triangle substitute. */
+static union {
+    float legacy[MAX_BUFFERED * (26 * 3)];
+    struct gfx_vc_vtx direct[MAX_BUFFERED * 3];
+} buf_vbo_storage;
+#define buf_vbo (buf_vbo_storage.legacy)
+/* The representation selector is consumed synchronously by draw_triangles.
+ * Keep dispatch in that backend so every inlined gfx_flush remains small. */
+bool gfx_gpu_direct_batch;
+#define buf_vbo_direct gfx_gpu_direct_batch
+#else
+static float buf_vbo[MAX_BUFFERED * (26 * 3)];
+#endif
 static size_t buf_vbo_len;
 static size_t buf_vbo_num_tris;
 
@@ -387,6 +441,9 @@ static void gfx_flush(void) {
 #endif
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
+#ifdef TARGET_OPENFPGA
+        buf_vbo_direct = false;
+#endif
     }
 }
 
@@ -815,6 +872,10 @@ static inline void gfx_matrix_mul(rspv_t (*restrict res)[4], const rspv_t (*rest
 }
 
 static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
+    SM64_PERF_SCOPE(SM64_PERF_VTX_MATRIX);
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
 #ifdef TARGET_POCKET
     uint32_t _pm = PROF_TMR();
 #endif
@@ -864,6 +925,10 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t *addr) {
 }
 
 static void gfx_sp_pop_matrix(uint32_t count) {
+    SM64_PERF_SCOPE(SM64_PERF_VTX_MATRIX);
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
 #ifdef TARGET_POCKET
     uint32_t _pm = PROF_TMR();
 #endif
@@ -884,20 +949,317 @@ static inline float gfx_adjust_x_for_aspect_ratio(float x) {
     return x * (4.0f / 3.0f) / (float)gfx_current_dimensions.aspect_ratio;
 }
 
-static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *vertices) {
+#ifdef TARGET_OPENFPGA
+static void gfx_materialize_vertex_attributes(unsigned slot);
+#include "gfx_vertex_cull.h"
+#include "gfx_geometry.h"
+#endif
+
+#ifdef TARGET_OPENFPGA
+/* The deferred path needs only UVs and lighting. Keep its register footprint
+ * independent of the sixteen matrix scalars and clipping/fog temporaries. */
+static void gfx_load_geometry_attributes(size_t count,size_t first,const GeometryInput *vertices,uint32_t needed) {
+    SM64_PERF_SCOPE(SM64_PERF_VTX_ATTR);
+    const uint16_t scale_s=rsp.texture_scaling_factor.s,scale_t=rsp.texture_scaling_factor.t;
+    const unsigned light_count=rsp.current_num_lights-1;
+    const bool lighting=(rsp.geometry_mode&G_LIGHTING)!=0;
+    const float c0=rsp.current_lights_coeffs[0][0],c1=rsp.current_lights_coeffs[0][1],c2=rsp.current_lights_coeffs[0][2];
+    const int ar=rsp.current_lights[light_count].col[0],ag=rsp.current_lights[light_count].col[1],ab=rsp.current_lights[light_count].col[2];
+    const float lr=rsp.current_lights[0].col[0],lg=rsp.current_lights[0].col[1],lb=rsp.current_lights[0].col[2];
+    for(size_t i=0;i<count;i++) {
+        if(!(needed&(1u<<i)))continue;
+        const struct GeometryInputV *v=&vertices[i].v;const struct GeometryInputN *vn=&vertices[i].n;
+        struct LoadedVertex *d=&rsp.loaded_vertices[first+i];
+        d->u=(short)(v->tc[0]*scale_s>>16);d->v=(short)(v->tc[1]*scale_t>>16);
+        d->clip_rej=0;d->color.a=v->cn[3];
+        if(!lighting) {d->color.r=v->cn[0];d->color.g=v->cn[1];d->color.b=v->cn[2];continue;}
+        const uint32_t normal=gfx_lighting_normal_key(v->cn);
+        struct LightingMemo *memo=&lighting_memo[(normal^(normal>>11))&255u];
+        if(memo->epoch==lighting_epoch && memo->normal==normal) {
+            d->color.r=memo->color.r;d->color.g=memo->color.g;d->color.b=memo->color.b;continue;
+        }
+        int r=ar,g=ag,b=ab;
+        if(light_count==1) {
+            float intensity=(vn->n[0]*c0+vn->n[1]*c1+vn->n[2]*c2)/127.0f;
+            if(intensity>0) {r+=intensity*lr;g+=intensity*lg;b+=intensity*lb;}
+        } else for(unsigned l=0;l<light_count;l++) {
+            float intensity=(vn->n[0]*rsp.current_lights_coeffs[l][0]
+                +vn->n[1]*rsp.current_lights_coeffs[l][1]+vn->n[2]*rsp.current_lights_coeffs[l][2])/127.0f;
+            if(intensity>0) {r+=intensity*rsp.current_lights[l].col[0];g+=intensity*rsp.current_lights[l].col[1];b+=intensity*rsp.current_lights[l].col[2];}
+        }
+        d->color.r=r<0?0:r>255?255:r;d->color.g=g<0?0:g>255?255:g;d->color.b=b<0?0:b>255?255:b;
+        memo->epoch=lighting_epoch;memo->normal=normal;
+        memo->color.r=d->color.r;memo->color.g=d->color.g;memo->color.b=d->color.b;
+    }
+}
+/* Attribute evaluation may wait until a triangle survives culling. RSP
+ * changes flush it first; G_VTX materializes only slots that survive its
+ * overwrite. Thus no full RSP snapshot or mutable source pointer is needed. */
+static uint32_t vertex_attributes_pending;
+static const GeometryInput *vertex_attributes_source;
+static unsigned vertex_attributes_first,vertex_attributes_count;
+
+static void gfx_flush_vertex_attributes(uint32_t mask) {
+    uint32_t needed=vertex_attributes_pending&mask;
+    if(!needed)return;
+    gfx_load_geometry_attributes(vertex_attributes_count,vertex_attributes_first,
+                                 vertex_attributes_source,needed>>vertex_attributes_first);
+    vertex_attributes_pending&=~needed;
+}
+
+static void gfx_materialize_vertex_attributes(unsigned slot) {
+    if(slot<32)gfx_flush_vertex_attributes(1u<<slot);
+}
+
+#endif
+
+
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP && !defined(OF_PC)
+#define GFX_CPU_DEFERRED_FOG 1
+/* This backend ignores the fog channel and substitutes opaque shade alpha
+ * while use_fog is active. Preserve the original alpha lazily for any later
+ * non-fog reuse. Positions/reciprocals are already owned by loaded_vertices;
+ * only one pending batch and its two fog coefficients need to survive. */
+static uint32_t cpu_fog_pending;
+static int16_t cpu_fog_mul, cpu_fog_offset;
+
+static __attribute__((noinline)) void gfx_cpu_materialize_fog(uint32_t needed) {
+    SM64_PERF_SCOPE(SM64_PERF_VTX_CPU);
+    cpu_fog_pending &= ~needed;
+    for (unsigned slot = 0; needed; ++slot, needed >>= 1) {
+        if (!(needed & 1u)) continue;
+        struct LoadedVertex *d = &rsp.loaded_vertices[slot];
+        float wf = d->w;
+        float zf = d->z;
+        float winv = (wf == 0.f) ? 1.f / 0.001f : d->w_inv;
+        if (winv < 0.0f) winv = 32767.0f;
+        float fog_z = zf * winv * cpu_fog_mul + cpu_fog_offset;
+        int fog_i = (int)fog_z;
+        d->color.a = (fog_i < 0) ? 0 : (fog_i > 255) ? 255 : fog_i;
+    }
+}
+
+static inline __attribute__((always_inline)) void gfx_cpu_flush_fog(uint32_t mask) {
+    uint32_t needed = cpu_fog_pending & mask;
+    if (needed) gfx_cpu_materialize_fog(needed);
+}
+#else
+#define GFX_CPU_DEFERRED_FOG 0
+#endif
+
+/* One owned prepared batch may cross exactly one adjacent G_VTX.
+ * It contains values, not pointers into the overwritten CPU vertex array.
+ * No material, viewport, texture or draw command can intervene. The next
+ * LOAD submits this batch after START, hiding submission behind transform;
+ * every no-START path submits it before the CPU fallback loop. */
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP && !defined(OF_PC)
+#define GFX_LOAD_SUBMIT_OVERLAP 1
+static struct gfx_vc_prepared load_submit_payload[32];
+static uint32_t load_submit_jobs[64];
+static unsigned load_submit_count;
+static uint8_t load_submit_alpha;
+/* queued batches, submitted while LOAD runs, fallback submissions. */
+uint32_t load_submit_stats[3];
+static __attribute__((noinline)) void gfx_cpu_submit_pending(void) {
+    unsigned count = load_submit_count;
+    if (!count) return;
+    load_submit_count = 0;
+    gfx_gpu_vtx_cache_batch(load_submit_payload, load_submit_jobs,
+                            count, load_submit_alpha);
+}
+#else
+#define GFX_LOAD_SUBMIT_OVERLAP 0
+#endif
+
+/* Private LOD5. The fixed view occupies the existing reserved SDRAM guard.
+ * It is read-only, cacheable, and never supplied to GPU/audio/DMA consumers.
+ * A successful LOAD replaces view slots0..count-1; CPU destination remains
+ * the normal36B LoadedVertex array, preserving fog and fallback stores. */
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP && !defined(OF_PC)
+#define LOAD_ALIAS_ENABLED 1
+struct LoadAliasRegisters {
+    const volatile uint32_t id, status;
+    volatile uint32_t control, source, shape, aspect, coefficient[3];
+    volatile uint32_t ambient, diffuse, scales, lighting;
+    uint32_t reserved[51];
+    volatile uint32_t matrix[16];
+};
+_Static_assert(__builtin_offsetof(struct LoadAliasRegisters,matrix)==0x100,"LOD5 matrix ABI");
+_Static_assert(sizeof(Vtx)==24,"LOD5 raw source stride");
+_Static_assert(sizeof(struct LoadedVertex)==36,"LOD5 canonical vertex size");
+_Static_assert(__builtin_offsetof(struct LoadedVertex,u)==20,"LOD5 UV offset");
+_Static_assert(__builtin_offsetof(struct LoadedVertex,color)==28,"LOD5 color offset");
+_Static_assert(__builtin_offsetof(struct LoadedVertex,clip_rej)==32,"LOD5 clip offset");
+#define LOAD_ALIAS_REGS ((struct LoadAliasRegisters *)0x4b000000u)
+#define LOAD_ALIAS_ID 0x4c4f4405u
+#define LOAD_ALIAS_VIEW ((const uint32_t *)0x13f80000u)
+/* calls, launched, successful, vertices, ineligible, absent/disabled,
+ * unsupported, read errors, source-pool fallback, timeout-drained, other error, writes. */
+uint32_t load_driver_stats[16];
+static unsigned load_alias_present,load_alias_dirty=3,load_alias_controls_valid;
+static uint32_t load_alias_scales,load_alias_lighting;
+static inline uint32_t load_alias_bits(float f) {
+    uint32_t u;memcpy(&u,&f,4);return u;
+}
+static __attribute__((noinline)) void load_alias_copy(uint32_t *restrict d,
+                                                     const uint32_t *restrict s,
+                                                     unsigned count) {
+    for(unsigned i=0;i<count;i++,s+=8,d+=9) {
+        d[0]=s[0];d[1]=s[1];d[2]=s[2];d[3]=s[3];d[4]=s[4];
+        uint32_t uv=s[5];float u=(float)(int16_t)uv,v=(float)(int16_t)(uv>>16);
+        memcpy(d+5,&u,4);memcpy(d+6,&v,4);d[7]=s[6];d[8]=s[7];
+    }
+}
+static inline void load_alias_discard(unsigned count) {
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    for(uintptr_t p=(uintptr_t)LOAD_ALIAS_VIEW,
+                  end=p+count*32u;p<end;p+=64u)
+        __asm__ volatile(".insn i 0x0f,2,x0,%0,0" :: "r"(p) : "memory");
+    __asm__ volatile("fence rw,rw" ::: "memory");
+}
+static __attribute__((noinline)) int load_alias_vertex(unsigned count,unsigned first,
+                                                      const Vtx *vertices,float aspect,
+                                                      int eager_fog) {
+    load_driver_stats[0]++;
+    const uintptr_t p=(uintptr_t)vertices,end=(uintptr_t)__EH_FRAME_BEGIN__;
+    const unsigned lit=(rsp.geometry_mode&G_LIGHTING)!=0;
+    unsigned frm;__asm__ volatile("csrr %0,frm" : "=r"(frm));
+    if(!count||first>=32||count>32-first||(p&3)||p<(uintptr_t)&_start||p>=end||
+       count>(end-p)/sizeof(Vtx)||eager_fog||frm||
+       (rsp.geometry_mode&G_TEXTURE_GEN)||(lit&&rsp.current_num_lights!=2)) {
+        load_driver_stats[4]++;return 0;
+    }
+    if(!load_alias_present) {
+        load_alias_present=LOAD_ALIAS_REGS->id==LOAD_ALIAS_ID?1:2;
+        if(load_alias_present==1) {
+            /* A previous app may have left a job running. Read-only input
+             * DMA must drain before any new context is installed. */
+            while(LOAD_ALIAS_REGS->status&1u)__asm__ volatile("" ::: "memory");
+            load_alias_dirty=3;load_alias_controls_valid=0;
+        }
+    }
+    if(load_alias_present!=1) {load_driver_stats[5]++;return 0;}
+    if(LOAD_ALIAS_REGS->status&1u) {
+        while(LOAD_ALIAS_REGS->status&1u)__asm__ volatile("" ::: "memory");
+        load_alias_present=2;load_driver_stats[10]++;return 0;
+    }
+    uint32_t source_offset;
+    if(!gfx_gpu_cram_vertex_source(vertices,count,&source_offset)) {
+        load_driver_stats[8]++;return 0;
+    }
+    unsigned writes=3;
+    if(load_alias_dirty&1) {
+        for(unsigned i=0;i<16;i++)
+            LOAD_ALIAS_REGS->matrix[i]=load_alias_bits(rsp.MP_matrix[i/4][i%4]);
+        LOAD_ALIAS_REGS->aspect=load_alias_bits(aspect);load_alias_dirty&=~1u;writes+=17;
+    }
+    if(lit&&(load_alias_dirty&2)) {
+        for(unsigned i=0;i<3;i++)
+            LOAD_ALIAS_REGS->coefficient[i]=load_alias_bits(rsp.current_lights_coeffs[0][i]);
+        const uint8_t *a=rsp.current_lights[1].col,*d=rsp.current_lights[0].col;
+        LOAD_ALIAS_REGS->ambient=a[0]|((uint32_t)a[1]<<8)|((uint32_t)a[2]<<16);
+        LOAD_ALIAS_REGS->diffuse=d[0]|((uint32_t)d[1]<<8)|((uint32_t)d[2]<<16);
+        load_alias_dirty&=~2u;writes+=5;
+    }
+    uint32_t scales=rsp.texture_scaling_factor.s|((uint32_t)rsp.texture_scaling_factor.t<<16);
+    if(!load_alias_controls_valid||scales!=load_alias_scales) {
+        LOAD_ALIAS_REGS->scales=scales;load_alias_scales=scales;writes++;
+    }
+    if(!load_alias_controls_valid||lit!=load_alias_lighting) {
+        LOAD_ALIAS_REGS->lighting=lit;load_alias_lighting=lit;writes++;
+    }
+    load_alias_controls_valid=1;
+    LOAD_ALIAS_REGS->source=source_offset;LOAD_ALIAS_REGS->shape=count;
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    LOAD_ALIAS_REGS->control=1;
+    load_driver_stats[1]++;load_driver_stats[11]+=writes;
+#if GFX_LOAD_SUBMIT_OVERLAP
+    if (load_submit_count) {
+        load_submit_stats[1]++;
+        gfx_cpu_submit_pending();
+    }
+#endif
+    unsigned remaining=4096,status;
+    do {status=LOAD_ALIAS_REGS->status;}while((status&1u)&&--remaining);
+    const unsigned timed_out=(status&1u)!=0;
+    if(timed_out) {
+        /* No local reset may abandon an accepted AXI read. Drain first,
+         * disable offload, then use the unchanged CPU fallback. */
+        do {status=LOAD_ALIAS_REGS->status;}while(status&1u);
+        load_alias_present=2;load_driver_stats[9]++;
+    }
+    if(status&8u)load_driver_stats[6]++;
+    if(status&0x60u)load_driver_stats[7]++;
+    if(!timed_out&&(status&6u)==6u&&!(status&0xe8u)) {
+        /* The alias is permanently CPU-read-only: no pre-invalidate and
+         * no dirty writeback ownership. Invalidate after the entire LOAD,
+         * then consume all results before allowing the next START. */
+        load_alias_discard(count);
+        load_alias_copy((uint32_t *)&rsp.loaded_vertices[first],LOAD_ALIAS_VIEW,count);
+        load_driver_stats[2]++;load_driver_stats[3]+=count;return 1;
+    }
+    load_driver_stats[10]++;return 0;
+}
+#else
+#define LOAD_ALIAS_ENABLED 0
+#endif
+
+static __attribute__((noinline)) void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *vertices) {
+    SM64_PERF_SCOPE(SM64_PERF_VTX); SM64_PERF_TOP_SCOPE(SM64_PERF_TOP_VERTEX);
 #ifdef TARGET_POCKET
     uint32_t _pv = PROF_TMR();
 #endif
-    if (n_vertices == 0)
+    if (n_vertices == 0) {
+#if GFX_LOAD_SUBMIT_OVERLAP
+        if (load_submit_count) {
+            load_submit_stats[2]++;
+            gfx_cpu_submit_pending();
+        }
+#endif
         return;
+    }
+#if LOAD_ALIAS_ENABLED
+    if(rsp.matrix_changed)load_alias_dirty|=1;
+    if((rsp.geometry_mode&G_LIGHTING)&&rsp.lights_changed)load_alias_dirty|=2;
+#endif
+#if GFX_CPU_DEFERRED_FOG
+    uint32_t overwritten = dest_index >= 32 ? 0 : n_vertices >= 32 - dest_index
+        ? (0xffffffffu << dest_index) : ((1u << n_vertices) - 1u) << dest_index;
+    gfx_cpu_flush_fog(~overwritten);
+    cpu_fog_pending &= ~overwritten;
+    const bool fog_active = configEnableFog && (rsp.geometry_mode & G_FOG);
+    const bool defer_fog = fog_active && (rdp.other_mode_l >> 30) == G_BL_CLR_FOG
+        && dest_index < 32 && n_vertices <= 32 - dest_index;
+    const bool eager_fog = fog_active && !defer_fog;
+    if (defer_fog) {
+        cpu_fog_mul = rsp.fog_mul;
+        cpu_fog_offset = rsp.fog_offset;
+        cpu_fog_pending = overwritten;
+    }
+#endif
+#if defined(TARGET_OPENFPGA) && GFX_GPU_GEOMETRY_WORKER_APP
+    uint32_t overwritten=dest_index>=32?0:n_vertices>=32-dest_index?
+        (0xffffffffu<<dest_index):((1u<<n_vertices)-1u)<<dest_index;
+    gfx_flush_vertex_attributes(~overwritten);
+    vertex_attributes_pending&=~overwritten;
+    vertex_cull_release(dest_index,n_vertices);
+#endif
     if (rsp.matrix_changed) {
+        SM64_PERF_SCOPE(SM64_PERF_VTX_MATRIX);
+#if defined(TARGET_OPENFPGA) && GFX_GPU_GEOMETRY_WORKER_APP
+        ++geometry_mvp_epoch;
+#endif
         gfx_matrix_mul(rsp.MP_matrix,
                        rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1],
                        rsp.P_matrix);
         rsp.matrix_changed = false;
     }
     if (rsp.geometry_mode & G_LIGHTING) {
+        SM64_PERF_SCOPE(SM64_PERF_VTX_ATTR);
         if (rsp.lights_changed) {
+#ifdef TARGET_OPENFPGA
+            ++lighting_epoch;
+#endif
             for (int i = 0; i < rsp.current_num_lights - 1; i++)
                 calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
             rsp.lights_changed = false;
@@ -919,6 +1281,40 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         vc_slot_stale |= (n >= 32 ? 0xFFFFFFFFu : ((1u << n) - 1u)) << dest_index;
     }
 #endif
+    const float aspect_scale = gfx_vertex_aspect_scale;
+#if LOAD_ALIAS_ENABLED
+    if(load_alias_vertex(n_vertices,dest_index,vertices,aspect_scale,eager_fog)) {
+#ifdef TARGET_POCKET
+        prof_vtx += PROF_TMR() - _pv;
+#endif
+        return;
+    }
+#endif
+#if GFX_LOAD_SUBMIT_OVERLAP
+    if (load_submit_count) {
+        load_submit_stats[2]++;
+        gfx_cpu_submit_pending();
+    }
+#endif
+#if defined(TARGET_OPENFPGA) && GFX_GPU_GEOMETRY_WORKER_APP
+    const int geometry_result=geometry_prepare(vertices,n_vertices,dest_index,aspect_scale);
+    if(geometry_result==2) {SM64_PERF_COUNT(SM64_PERF_OUT,n_vertices);return;}
+    if(geometry_result==1) {
+        SM64_PERF_COUNT(SM64_PERF_RAW,n_vertices);
+        vertex_attributes_pending=overwritten;
+        vertex_attributes_source=geometry_inputs;vertex_attributes_first=dest_index;
+        vertex_attributes_count=n_vertices;
+        for(unsigned i=0;i<n_vertices;i++) {
+            rsp.loaded_vertices[dest_index+i].clip_rej=0;
+            rsp.loaded_vertices[dest_index+i].color.a=geometry_inputs[i].v.cn[3];
+        }
+        return;
+    }
+#endif
+    SM64_PERF_COUNT(SM64_PERF_CPU,n_vertices);
+    { /* Time the complete fallback loop, including its UV/lighting/fog work.
+       * No per-vertex clock reads are added. */
+    SM64_PERF_SCOPE(SM64_PERF_VTX_CPU);
     // Hoist the loop-invariant MVP matrix into locals: d = &rsp.loaded_vertices[]
     // points *into* the rsp struct, so under -fno-strict-aliasing the per-vertex
     // d->color writes alias rsp.MP_matrix and force a 16-load reload every vertex.
@@ -927,24 +1323,30 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
     const float m10 = rsp.MP_matrix[1][0], m11 = rsp.MP_matrix[1][1], m12 = rsp.MP_matrix[1][2], m13 = rsp.MP_matrix[1][3];
     const float m20 = rsp.MP_matrix[2][0], m21 = rsp.MP_matrix[2][1], m22 = rsp.MP_matrix[2][2], m23 = rsp.MP_matrix[2][3];
     const float m30 = rsp.MP_matrix[3][0], m31 = rsp.MP_matrix[3][1], m32 = rsp.MP_matrix[3][2], m33 = rsp.MP_matrix[3][3];
-    // Fold the per-frame aspect-ratio divide into one reciprocal (was a per-vertex fdiv).
-    const float aspect_scale = (4.0f / 3.0f) / (float)gfx_current_dimensions.aspect_ratio;
     for (size_t i = 0; i < n_vertices; i++, dest_index++) {
         const Vtx_t *v = &vertices[i].v;
         const Vtx_tn *vn = &vertices[i].n;
         struct LoadedVertex *d = &rsp.loaded_vertices[dest_index];
 
         const float ox = v->ob[0], oy = v->ob[1], oz = v->ob[2];
-        float x = ox * m00 + oy * m10 + oz * m20 + m30;
+        float x = (ox * m00 + oy * m10 + oz * m20 + m30) * aspect_scale;
         float y = ox * m01 + oy * m11 + oz * m21 + m31;
         float z = ox * m02 + oy * m12 + oz * m22 + m32;
         float w = ox * m03 + oy * m13 + oz * m23 + m33;
-        x = x * aspect_scale;
 
         short U = v->tc[0] * rsp.texture_scaling_factor.s >> 16;
         short V = v->tc[1] * rsp.texture_scaling_factor.t >> 16;
 
         if (rsp.geometry_mode & G_LIGHTING) {
+#ifdef TARGET_OPENFPGA
+            const uint32_t normal=gfx_lighting_normal_key(v->cn);
+            struct LightingMemo *memo=&lighting_memo[(normal^(normal>>11))&255u];
+            if(memo->epoch==lighting_epoch && memo->normal==normal) {
+                /* The final fog/source-alpha assignment below overwrites
+                 * this cached alpha before any consumer sees this vertex. */
+                d->color = memo->color;
+            } else {
+#endif
             int r = rsp.current_lights[rsp.current_num_lights - 1].col[0];
             int g = rsp.current_lights[rsp.current_num_lights - 1].col[1];
             int b = rsp.current_lights[rsp.current_num_lights - 1].col[2];
@@ -1003,6 +1405,12 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
             }
 #endif
 
+#ifdef TARGET_OPENFPGA
+                memo->epoch=lighting_epoch;memo->normal=normal;
+                memo->color.r=d->color.r;memo->color.g=d->color.g;memo->color.b=d->color.b;
+            }
+#endif
+
             if (rsp.geometry_mode & G_TEXTURE_GEN) {
                 float dotx = 0, doty = 0;
                 dotx += vn->n[0] * RSPV_TO_FLOAT(rsp.current_lookat_coeffs[0][0]);
@@ -1039,7 +1447,11 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         d->w = w;
         d->w_inv = RSPV_RCP(w);
 
+#if GFX_CPU_DEFERRED_FOG
+        if (eager_fog) {
+#else
         if (configEnableFog && (rsp.geometry_mode & G_FOG)) {
+#endif
             float wf = w;
             float zf = z;
             float winv = (wf == 0.f) ? 1.f / 0.001f : d->w_inv;
@@ -1050,6 +1462,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx *verti
         } else {
             d->color.a = v->cn[3];
         }
+    }
     }
 #ifdef TARGET_POCKET
     prof_vtx += PROF_TMR() - _pv;
@@ -1115,6 +1528,7 @@ static inline struct ColorCombiner *gfx_pick_combiner(bool *out_use_fog, bool *o
 }
 
 static inline bool gfx_update_textures(const bool used_textures[2], const bool linear_filter) {
+    SM64_PERF_SCOPE(SM64_PERF_TEX);
     for (int i = 0; i < 2; i++) {
         if (used_textures[i]) {
             if (rdp.textures_changed[i]) {
@@ -1187,92 +1601,15 @@ static inline const struct RGBA *gfx_vc_resolve(uint8_t ccmux,
     }
 }
 
-/* GPU vertex-cache fast path: try to draw this triangle as a 1-word 0x54
- * against the resident G_VTX slots, first uploading any stale slot via 0x56
- * (clip x/y/w + the s/t and rgb565 the 0x4E path would have computed).
- * Returns 1 when emitted; 0 -> caller uses the flattened buf_vbo/0x4E path.
- * Per-tri requirements on top of the backend's material eligibility (caps
- * bit 29, truecolor, not HILITE/cd, not decal, not blend/XLU): all 3 verts
- * must live in rsp.loaded_vertices[0..31] (clipper-manufactured and rect
- * scratch verts fail the address-range test) and w must fit Q16.16 (the
- * backend applies a further 1/256 pre-scale, so 32767 is conservative). */
-static int gfx_vc_try_push(const struct LoadedVertex *v1,
-                           const struct LoadedVertex *v2,
-                           const struct LoadedVertex *v3,
-                           const struct ColorCombiner *comb, bool use_fog) {
-    int rgb_in, alpha_in;
-    const int elig = gfx_gpu_vtx_cache_begin(&rgb_in, &alpha_in);
-    const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
-    if (!elig)
-        goto per_tri_fallback;
-    uint8_t slot[3];
-    unsigned dirty = 0;
-    float w_first = 0.0f;
-    int   w_uniform = 1;
-    for (int i = 0; i < 3; i++) {
-        /* Clipped vertices can live on the stack. Subtracting unrelated
-         * pointers is undefined; range-check byte addresses first. */
-        const uintptr_t offset = (uintptr_t)v_arr[i] - (uintptr_t)rsp.loaded_vertices;
-        if (offset >= 32 * sizeof(struct LoadedVertex))
-            goto per_tri_fallback;          /* no stable slot */
-        const size_t idx = offset / sizeof(struct LoadedVertex);
-        const float w = RSPV_TO_FLOAT(v_arr[i]->w);
-        if (!(w > 0.0f && w < 32767.0f))
-            goto per_tri_fallback;          /* Q16.16 w overflow guard */
-        if (i == 0) w_first = w;
-        else if (w != w_first) w_uniform = 0;
-        slot[i] = (uint8_t)idx;
-        if (vc_slot_stale & (1u << idx))
-            dirty |= 1u << i;
-    }
+/* These inputs have the same lifetime as triangle_material_ready. A cold
+ * material refreshes eligibility after all backend setters and defers the
+ * texture signature check until the first eligible cached triangle/run. */
+static int triangle_vc_elig, triangle_vc_rgb_input, triangle_vc_alpha_input;
+static bool triangle_vc_texture_ready;
 
-    /* ORTHOGRAPHIC TRIANGLES MUST NOT RIDE THE CACHE.
-     *
-     * The cached path ships clip-space x/y/w (struct gfx_vc_vtx) and lets the
-     * GPU do the divide and derive its planes from the 1/w gradients.  An ortho
-     * projection has a zero fourth column -- segment2.c's matrix_fullscreen is
-     * m03=m13=m23=0, m33=1 -- so gfx_sp_vertex's
-     *     w = ox*m03 + oy*m13 + oz*m23 + m33
-     * yields exactly 1.0 for every vertex.  Constant w means d(1/w)/dx and
-     * d(1/w)/dy are both zero, the derive has no gradient to work from, and the
-     * triangle collapses: the intro's "(c) 1996 Nintendo" strip rendered as a
-     * line.  (It only showed up there because HUD/menu rects reach the GPU via
-     * gfx_draw_rectangle, whose scratch verts already fail the loaded_vertices
-     * address test above -- the intro strip is loaded by a real gsSPVertex and
-     * is the rare 2D draw that gets this far.)
-     *
-     * The flattened 0x4E path projects on the CPU and sends screen-space
-     * coordinates plus an explicit zi, so it has no such degeneracy.  Exact
-     * float equality is the right test: these w's are all literally m33, while
-     * three bit-identical w's in perspective geometry effectively never happen,
-     * so this costs no measurable cached-triangle throughput. */
-    if (w_uniform)
-        goto per_tri_fallback;
-
-    /* Surface alpha: the legacy path takes the csel input's ALPHA-cycle value
-     * of the batch's first vertex (with fog, shade alpha carries the fog
-     * intensity, so it reads as opaque — same exception as the fill loop). */
-    uint8_t surf_a = 255;
-    if (alpha_in >= 0) {
-        struct RGBA tmpa;
-        const struct RGBA *ac =
-            gfx_vc_resolve(comb->shader_input_mapping[1][alpha_in], v1, v1, &tmpa);
-        surf_a = (use_fog && ac == &v1->color) ? 255 : ac->a;
-    }
-
-    struct gfx_vc_vtx vc[3];
-    const int   textured = elig & GFX_VC_TEXTURED;
-    const float uofs = textured ? (float)(rdp.texture_tile.uls * 8) : 0.0f;
-    const float vofs = textured ? (float)(rdp.texture_tile.ult * 8) : 0.0f;
-    const float bias = (textured &&
-                        (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT)
-                       ? 0.5f : 0.0f;
-
-    /* Texture-affecting state changed since the last cached batch?  Wipe
-     * ALL slots — their baked s/t are relative to the OLD tile (see the
-     * vc_tex_sig note; uls/ult moves arrive with no flush at all, so the
-     * material dirty flag alone does not cover this). */
-    {
+static inline __attribute__((always_inline)) bool gfx_vc_texture_state(const struct ColorCombiner *comb, int textured, float bias) {
+        if (triangle_vc_texture_ready) return false;
+        triangle_vc_texture_ready = true;
         const uint8_t *taddr = textured ? rdp.loaded_texture[0].addr : NULL;
         const uint8_t  tbias = bias != 0.0f;
         if (taddr != vc_tex_sig.addr ||
@@ -1296,24 +1633,169 @@ static int gfx_vc_try_push(const struct LoadedVertex *v1,
             vc_tex_sig.bias     = tbias;
             vc_tex_sig.cms      = rdp.texture_tile.cms;
             vc_tex_sig.cmt      = rdp.texture_tile.cmt;
-            /* dirty bits were computed above from the pre-wipe map: redo */
-            dirty = 7u;
+            return true;
         }
+    return false;
+}
+
+/* GPU vertex-cache fast path: try to draw this triangle as a 1-word 0x54
+ * against the resident G_VTX slots, first uploading any stale slot via 0x56
+ * (clip x/y/w + the s/t and rgb565 the 0x4E path would have computed).
+ * Returns 1 when emitted; 0 -> caller uses the flattened buf_vbo/0x4E path.
+ * Per-tri requirements on top of the backend's material eligibility (caps
+ * bit 29, truecolor, not HILITE/cd, not decal, not blend/XLU): all 3 verts
+ * must live in rsp.loaded_vertices[0..31] (clipper-manufactured and rect
+ * scratch verts fail the address-range test) and w must fit Q16.16 (the
+ * backend applies a further 1/256 pre-scale, so 32767 is conservative). */
+/* Only call after the unchanged byte-range check for the 32 cache slots.
+ * For the 36-byte layout, 0 <= offset < 1152 and q=offset>>2 is at most
+ * 287. floor(q*57/512) is exactly floor(q/9), hence floor(offset/36).
+ * Keep the ordinary quotient if another build changes LoadedVertex. */
+static inline __attribute__((always_inline)) size_t gfx_vc_slot_index(uintptr_t offset) {
+    if (sizeof(struct LoadedVertex) == 36)
+        return ((offset >> 2) * 57u) >> 9;
+    return offset / sizeof(struct LoadedVertex);
+}
+
+static int gfx_vc_try_push(const struct LoadedVertex *v1,
+                           const struct LoadedVertex *v2,
+                           const struct LoadedVertex *v3,
+                           const struct ColorCombiner *comb, bool use_fog,
+                           bool raw_geometry) {
+#if !GFX_GPU_GEOMETRY_WORKER_APP
+    /* No caller can submit deferred vertices in this executable. Keep the
+     * ordinary clip-space upload path and let the compiler drop raw mode. */
+    raw_geometry = false;
+#endif
+    const int rgb_in = triangle_vc_rgb_input, alpha_in = triangle_vc_alpha_input;
+    const int elig = triangle_vc_elig;
+    bool direct = false;
+    const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
+    if (!elig)
+        goto per_tri_fallback;
+    if(raw_geometry && ((rgb_in>=0 &&
+            comb->shader_input_mapping[0][rgb_in]==CC_LOD)
+            || (alpha_in>=0 && comb->shader_input_mapping[1][alpha_in]==CC_LOD)))
+        return 0;
+    uint8_t slot[3];
+    unsigned dirty = 0;
+    float w_first = 0.0f;
+    int   w_uniform = 1;
+    for (int i = 0; i < 3; i++) {
+        /* Clipped vertices can live on the stack. Subtracting unrelated
+         * pointers is undefined; range-check byte addresses first. */
+        const uintptr_t offset = (uintptr_t)v_arr[i] - (uintptr_t)rsp.loaded_vertices;
+        if (offset >= 32 * sizeof(struct LoadedVertex))
+            goto per_tri_direct;            /* no stable slot */
+        const size_t idx = gfx_vc_slot_index(offset);
+        if(!raw_geometry) {
+            const float w = RSPV_TO_FLOAT(v_arr[i]->w);
+            if (!(w > 0.0f && w < 32767.0f))
+                goto per_tri_direct;
+            if (i == 0) w_first = w;
+            else if (w != w_first) w_uniform = 0;
+        }
+        slot[i] = (uint8_t)idx;
+        if (vc_slot_stale & (1u << idx))
+            dirty |= 1u << i;
     }
+
+    /* Fog interpolation is not consumed by this GPU backend. Its shade
+     * alpha still matters when a later material disables fog; materialize
+     * that exceptional triangle before it uses the saved fog snapshot. */
+    if(raw_geometry && !use_fog && alpha_in>=0 &&
+       comb->shader_input_mapping[1][alpha_in]==CC_SHADE &&
+       (geometry_vertices[slot[0]].fog || geometry_vertices[slot[1]].fog || geometry_vertices[slot[2]].fog))
+        return 0;
+
+    /* ORTHOGRAPHIC TRIANGLES MUST NOT RIDE THE CACHE.
+     *
+     * The cached path ships clip-space x/y/w (struct gfx_vc_vtx) and lets the
+     * GPU do the divide and derive its planes from the 1/w gradients.  An ortho
+     * projection has a zero fourth column -- segment2.c's matrix_fullscreen is
+     * m03=m13=m23=0, m33=1 -- so gfx_sp_vertex's
+     *     w = ox*m03 + oy*m13 + oz*m23 + m33
+     * yields exactly 1.0 for every vertex.  Constant w means d(1/w)/dx and
+     * d(1/w)/dy are both zero, the derive has no gradient to work from, and the
+     * triangle collapses: the intro's "(c) 1996 Nintendo" strip rendered as a
+     * line.  (It only showed up there because HUD/menu rects reach the GPU via
+     * gfx_draw_rectangle, whose scratch verts already fail the loaded_vertices
+     * address test above -- the intro strip is loaded by a real gsSPVertex and
+     * is the rare 2D draw that gets this far.)
+     *
+     * The flattened 0x4E path projects on the CPU and sends screen-space
+     * coordinates plus an explicit zi, so it has no such degeneracy.  Exact
+     * float equality is the right test: these w's are all literally m33, while
+     * three bit-identical w's in perspective geometry effectively never happen,
+     * so this costs no measurable cached-triangle throughput. */
+    if (!raw_geometry && w_uniform)
+        goto per_tri_direct;
+    goto prepare_payload;
+
+per_tri_direct:
+    /* Deferred worker vertices require the original materialization path.
+     * This optimization only changes the CPU-computed representation. */
+#if GFX_GPU_GEOMETRY_WORKER_APP
+    goto per_tri_fallback;
+#endif
+    if (raw_geometry) goto per_tri_fallback;
+    direct = true;
+    dirty = 7u;
+    if (buf_vbo_len && !buf_vbo_direct) gfx_flush();
+
+prepare_payload: ;
+    /* Surface alpha: the legacy path takes the csel input's ALPHA-cycle value
+     * of the batch's first vertex (with fog, shade alpha carries the fog
+     * intensity, so it reads as opaque — same exception as the fill loop). */
+    uint8_t surf_a = 255;
+    if (alpha_in >= 0) {
+        struct RGBA tmpa;
+        const struct RGBA *ac =
+            gfx_vc_resolve(comb->shader_input_mapping[1][alpha_in], v1, v1, &tmpa);
+        surf_a = (use_fog && ac == &v1->color) ? 255 : ac->a;
+    }
+
+    struct gfx_vc_vtx cached_vertices[3];
+    struct gfx_vc_vtx *vc = direct
+        ? &buf_vbo_storage.direct[3 * buf_vbo_num_tris] : cached_vertices;
+    const int   textured = elig & GFX_VC_TEXTURED;
+    const float uofs = textured ? (float)(rdp.texture_tile.uls * 8) : 0.0f;
+    const float vofs = textured ? (float)(rdp.texture_tile.ult * 8) : 0.0f;
+    const float bias = (textured &&
+                        (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT)
+                       ? 0.5f : 0.0f;
+
+    /* Texture-affecting state changed since the last cached batch?  Wipe
+     * ALL slots — their baked s/t are relative to the OLD tile (see the
+     * vc_tex_sig note; uls/ult moves arrive with no flush at all, so the
+     * material dirty flag alone does not cover this). */
+    if (gfx_vc_texture_state(comb, textured, bias)) dirty = 7u;
 
     /* LOD shade is derived from the first vertex of each triangle, so it
      * cannot be reused as a property of a shared GPU slot. */
     if (rgb_in >= 0 && comb->shader_input_mapping[0][rgb_in] == CC_LOD)
         dirty = 7u;
+    if(raw_geometry) {
+        uint32_t attributes=0;
+        for(unsigned i=0;i<3;i++)if(dirty&(1u<<i))attributes|=1u<<slot[i];
+        gfx_flush_vertex_attributes(attributes);
+    }
     vc[0].a = surf_a;
     for (int i = 0; i < 3; i++) {
         if (!(dirty & (1u << i)))
             continue;
         const struct LoadedVertex *v = v_arr[i];
-        vc[i].cx = RSPV_TO_FLOAT(v->x);
-        vc[i].cy = RSPV_TO_FLOAT(v->y);
-        vc[i].cw = RSPV_TO_FLOAT(v->w);
-        vc[i].w_inv = RSPV_TO_FLOAT(v->w_inv);
+        vc[i].use_exact_depth=0;
+        if(!raw_geometry) {
+            vc[i].cx = RSPV_TO_FLOAT(v->x);
+            vc[i].cy = RSPV_TO_FLOAT(v->y);
+            vc[i].cw = RSPV_TO_FLOAT(v->w);
+            vc[i].w_inv = RSPV_TO_FLOAT(v->w_inv);
+            if(!direct && (geometry_valid & (1u<<slot[i]))) {
+                vc[i].use_exact_depth=1;
+                vc[i].exact_depth=geometry_depth[slot[i]];
+            }
+        }
         if (textured) {
             vc[i].u = (RSPV_TO_FLOAT(v->u) - uofs) / 32.0f + bias;
             vc[i].v = (RSPV_TO_FLOAT(v->v) - vofs) / 32.0f + bias;
@@ -1331,26 +1813,57 @@ static int gfx_vc_try_push(const struct LoadedVertex *v1,
         vc[i].a = surf_a;
     }
 
+    if (direct) {
+        /* Keep exactly the old fallback batching and flush boundaries.
+         * len remains an occupied-float count for the shared pending test. */
+        buf_vbo_direct = true;
+        buf_vbo_len += 3 * sizeof(struct gfx_vc_vtx) / sizeof(float);
+        if (++buf_vbo_num_tris == MAX_BUFFERED) gfx_flush();
+        return 1;
+    }
+
     /* Ring draw order: buffered 0x4E triangles must land before this one
      * (rare — only when clipped-fan fallbacks interleave with cached tris
      * inside one material batch). */
     if (buf_vbo_len > 0)
         gfx_flush();
 
-    gfx_gpu_vtx_cache_tri(vc, slot, dirty);
+    if(raw_geometry) {
+        const int16_t *positions[3];const int32_t *matrices[3];uint32_t serial[3];
+        for(int i=0;i<3;i++) {
+            positions[i]=geometry_vertices[slot[i]].pos;
+            const struct GeometryContext *context=&geometry_contexts[geometry_vertices[slot[i]].context];
+            matrices[i]=context->matrix;serial[i]=context->serial;
+        }
+        unsigned cull=((rsp.geometry_mode&G_CULL_FRONT)?1u:0u)
+                     |((rsp.geometry_mode&G_CULL_BACK)?2u:0u);
+        gfx_gpu_geometry_tri(vc,slot,dirty,positions,matrices,serial,cull);
+        sm64_geometry_triangles++;
+    } else gfx_gpu_vtx_cache_tri(vc, slot, dirty);
     if (dirty & 1u) vc_slot_stale &= ~(1u << slot[0]);
     if (dirty & 2u) vc_slot_stale &= ~(1u << slot[1]);
     if (dirty & 4u) vc_slot_stale &= ~(1u << slot[2]);
     return 1;
 
 per_tri_fallback:
+    if(raw_geometry)return 0;
+    if (buf_vbo_len && buf_vbo_direct) gfx_flush();
     /* Preserve original coordinates even when a whole material falls back. */
     if (buf_vbo_num_tris < GFX_VC_MAX_BUFFERED) {
         struct gfx_vc_true_xyw *tv = &gfx_vc_true[buf_vbo_num_tris];
+        tv->depth_mask=0;
         for (int i = 0; i < 3; i++) {
             tv->x[i] = RSPV_TO_FLOAT(v_arr[i]->x);
             tv->y[i] = RSPV_TO_FLOAT(v_arr[i]->y);
             tv->w[i] = RSPV_TO_FLOAT(v_arr[i]->w);
+            uintptr_t offset=(uintptr_t)v_arr[i]-(uintptr_t)rsp.loaded_vertices;
+            if(offset<32*sizeof(struct LoadedVertex)) {
+                unsigned slot=gfx_vc_slot_index(offset);
+                if(geometry_valid&(1u<<slot)) {
+                    tv->exact_depth[i]=geometry_depth[slot];
+                    tv->depth_mask|=1u<<i;
+                }
+            }
         }
         tv->valid = 1;
     }
@@ -1358,9 +1871,24 @@ per_tri_fallback:
 }
 #endif /* TARGET_OPENFPGA */
 
-static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, const struct LoadedVertex *restrict v2, const struct LoadedVertex *restrict v3) {
-    const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
+#ifdef TARGET_OPENFPGA
+/* Vertex loads, matrix commands and display-list calls preserve material
+ * state. Commands that can change the material invalidate this memo. */
+static bool triangle_material_ready;
+static struct ColorCombiner *triangle_material_comb;
+static bool triangle_material_fog,triangle_material_alpha,triangle_material_texture;
+#endif
 
+static inline __attribute__((always_inline)) struct ColorCombiner *gfx_prepare_triangle_material(bool *fog_out, bool *alpha_out, bool *texture_out) {
+    bool use_fog, use_alpha, use_texture;
+    struct ColorCombiner *comb;
+#ifdef TARGET_OPENFPGA
+    if(triangle_material_ready) {
+        comb=triangle_material_comb;use_fog=triangle_material_fog;
+        use_alpha=triangle_material_alpha;use_texture=triangle_material_texture;
+    } else {
+#endif
+    SM64_PERF_SCOPE(SM64_PERF_MAT);
     const bool depth_test = (rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER;
     if (depth_test != rendering_state.depth_test) {
 #ifdef TARGET_POCKET
@@ -1411,20 +1939,41 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
         rdp.viewport_or_scissor_changed = false;
     }
 
-    bool use_fog, use_alpha;
-
-    struct ColorCombiner *comb = gfx_pick_combiner(&use_fog, &use_alpha);
-    const uint8_t num_inputs = comb->num_inputs;
-    const bool *used_textures = comb->used_textures;
+    comb = gfx_pick_combiner(&use_fog, &use_alpha);
 
     const bool linear_filter = configFiltering && (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
 #ifdef TARGET_POCKET
     uint32_t _pt = PROF_TMR();
 #endif
-    const bool use_texture = gfx_update_textures(used_textures, linear_filter);
+    use_texture = gfx_update_textures(comb->used_textures, linear_filter);
 #ifdef TARGET_POCKET
     prof_tex += PROF_TMR() - _pt;
 #endif
+
+#ifdef TARGET_OPENFPGA
+        triangle_vc_rgb_input = triangle_vc_alpha_input = -1;
+        triangle_vc_elig = gfx_gpu_vtx_cache_begin(&triangle_vc_rgb_input,
+                                                &triangle_vc_alpha_input);
+        triangle_vc_texture_ready = false;
+        triangle_material_comb=comb;triangle_material_fog=use_fog;
+        triangle_material_alpha=use_alpha;triangle_material_texture=use_texture;
+        triangle_material_ready=true;
+    }
+#endif
+    *fog_out=use_fog; *alpha_out=use_alpha; *texture_out=use_texture;
+    return comb;
+}
+
+static inline int gfx_push_triangle(const struct LoadedVertex *restrict v1, const struct LoadedVertex *restrict v2, const struct LoadedVertex *restrict v3, bool geometry_only) {
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP
+    geometry_only = false;
+#endif
+    const struct LoadedVertex *v_arr[3] = {v1, v2, v3};
+
+    bool use_fog, use_alpha, use_texture;
+    struct ColorCombiner *comb=gfx_prepare_triangle_material(&use_fog,&use_alpha,&use_texture);
+    const uint8_t num_inputs=comb->num_inputs;
+    const bool *used_textures=comb->used_textures;
 
 #ifdef OF_DBG_SHADE
     /* G_CC_SHADE main face: exactly one color input, no texture, and that input
@@ -1447,8 +1996,9 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     /* GPU vertex-cache fast path: G_VTX-resident verts upload once (0x56),
      * the triangle goes out as a 1-word 0x54.  Falls through to the flattened
      * buf_vbo/0x4E path when the material or the verts are ineligible. */
-    if (gfx_vc_try_push(v1, v2, v3, comb, use_fog))
-        return;
+    if (gfx_vc_try_push(v1, v2, v3, comb, use_fog, geometry_only))
+        return 1;
+    if(geometry_only)return 0;
 #else
     /* Tile-rect dims used to NORMALIZE texels to [0,1] for the desktop softras.
      * The GPU path (TARGET_OPENFPGA) emits RAW texels instead — see below. */
@@ -1556,6 +2106,7 @@ static inline void gfx_push_triangle(const struct LoadedVertex *restrict v1, con
     if (++buf_vbo_num_tris == MAX_BUFFERED) {
         gfx_flush();
     }
+    return 1;
 }
 
 #ifdef GFX_MANUAL_CLIPPING
@@ -1573,24 +2124,14 @@ static inline struct RGBA rgba_lerp(const struct RGBA c0, const struct RGBA c1, 
 }
 
 static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVertex *v2, struct LoadedVertex *v3, const uint8_t clip_and) {
-    // Clipping plane coefficients: each plane is {nx, ny, nz, nw}
-    // Distance = nx*x + ny*y + nz*z + nw*w, positive = inside
-    // Since coefficients are only -1, 0, or 1, we use integer constants
-    // and compute distance with plain addition/subtraction (no FXMUL needed).
-    static const int8_t c_planes[][4] = {
-        {  0,  0, -1,  1 }, // CLIP_NEAR(1):   -z + w > 0  (clips z > w)
-        {  0,  0,  1,  1 }, // CLIP_FAR(2):     z + w > 0  (clips z < -w)
-        {  0, -1,  0,  1 }, // CLIP_TOP(4):    -y + w > 0  (clips y > w)
-        {  0,  1,  0,  1 }, // CLIP_BOTTOM(8):  y + w > 0  (clips y < -w)
-        { -1,  0,  0,  1 }, // CLIP_RIGHT(16): -x + w > 0  (clips x > w)
-        {  1,  0,  0,  1 }, // CLIP_LEFT(32):   x + w > 0  (clips x < -w)
-    };
-
     const uint8_t clip_or = v1->clip_rej | v2->clip_rej | v3->clip_rej;
 
     if (!clip_or) return false;
 
-    struct LoadedVertex v_buf[2][12] = { { *v1, *v2, *v3 } };
+    /* Only populated polygon entries are read. Avoid clearing the
+     * other 21 vertices before copying the three input vertices. */
+    struct LoadedVertex v_buf[2][12];
+    v_buf[0][0] = *v1; v_buf[0][1] = *v2; v_buf[0][2] = *v3;
     int v_num[2] = { 3, 0 };
     int v_idx = 0;
 
@@ -1602,19 +2143,25 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
         const int outidx = !v_idx;
         const struct LoadedVertex *v_in = v_buf[v_idx];
         struct LoadedVertex *v_out = v_buf[outidx];
-        const int8_t *plane = c_planes[plane_idx];
+        /* Select the actual float member by its byte offset; each offset
+         * is aligned and points to x, y or z within this vertex object. */
+        const size_t axis = plane_idx < 2 ? offsetof(struct LoadedVertex, z)
+            : plane_idx < 4 ? offsetof(struct LoadedVertex, y) : offsetof(struct LoadedVertex, x);
+        const bool positive = (plane_idx & 1u) != 0;
+        rspv_t coord = *(const rspv_t *)((const uint8_t *)v_in + axis);
+        rspv_t d1 = positive ? coord + v_in[0].w : v_in[0].w - coord;
 
         for (int i = 0; i < num_verts; ++i) {
             const struct LoadedVertex *vthis = &v_in[i];
-            const struct LoadedVertex *vnext = &v_in[(i + 1) % num_verts];
-            // Plane distance using -1/0/1 coefficients (integer add/sub, no multiply)
-            const rspv_t d1 = plane[0] * vthis->x + plane[1] * vthis->y + plane[2] * vthis->z + plane[3] * vthis->w;
-            const rspv_t d2 = plane[0] * vnext->x + plane[1] * vnext->y + plane[2] * vnext->z + plane[3] * vnext->w;
+            const struct LoadedVertex *vnext = &v_in[i + 1 == num_verts ? 0 : i + 1];
+            coord = *(const rspv_t *)((const uint8_t *)vnext + axis);
+            const rspv_t d2 = positive ? coord + vnext->w : vnext->w - coord;
             const bool this_in = d1 > 0;
             const bool next_in = d2 > 0;
             if (this_in) v_out[v_num[outidx]++] = *vthis;
             if (this_in ^ next_in) {
                 struct LoadedVertex *xv = &v_out[v_num[outidx]++];
+                xv->clip_rej = 0; /* Scratch vertices go directly to submission. */
                 if (this_in) {
                     const rspv_t t = RSPV_DIV(d1, d1 - d2);
                     xv->x = rspv_lerp(vthis->x, vnext->x, t);
@@ -1625,7 +2172,6 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
                     xv->v = rspv_lerp(vthis->v, vnext->v, t);
                     xv->color = rgba_lerp(vthis->color, vnext->color, t);
                     xv->w_inv = RSPV_RCP(xv->w);   /* w was just interpolated */
-                    xv->clip_rej = 0;
                 } else {
                     const rspv_t t = RSPV_DIV(d2, d2 - d1);
                     xv->x = rspv_lerp(vnext->x, vthis->x, t);
@@ -1638,6 +2184,7 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
                     xv->w_inv = RSPV_RCP(xv->w);   /* w was just interpolated */
                 }
             }
+            d1 = d2;
         }
 
         if (v_num[outidx] < 3) return true;
@@ -1649,19 +2196,42 @@ static inline bool gfx_clip_triangle(struct LoadedVertex *v1, struct LoadedVerte
     const int n = v_num[v_idx] - 1;
     const struct LoadedVertex *in = v_buf[v_idx];
     for (int i = 1; i < n; ++i)
-        gfx_push_triangle(in + 0, in + i, in + i + 1);
+        gfx_push_triangle(in + 0, in + i, in + i + 1, false);
 
     return true;
 }
 #endif
 
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
+    SM64_PERF_SCOPE(SM64_PERF_TRI); SM64_PERF_TOP_SCOPE(SM64_PERF_TOP_TRIANGLE);
     struct LoadedVertex *v1 = &rsp.loaded_vertices[vtx1_idx];
     struct LoadedVertex *v2 = &rsp.loaded_vertices[vtx2_idx];
     struct LoadedVertex *v3 = &rsp.loaded_vertices[vtx3_idx];
 
 #ifdef TARGET_POCKET
     tri_diag.total++;
+#endif
+
+#if defined(TARGET_OPENFPGA) && GFX_GPU_GEOMETRY_WORKER_APP
+    if((vtx1_idx|vtx2_idx|vtx3_idx)<32 && culled_pending) {
+        if(v1->clip_rej&v2->clip_rej&v3->clip_rej)return;
+        vertex_cull_materialize(vtx1_idx);vertex_cull_materialize(vtx2_idx);vertex_cull_materialize(vtx3_idx);
+    }
+    if((vtx1_idx|vtx2_idx|vtx3_idx)<32) {
+        uint32_t mask=(1u<<vtx1_idx)|(1u<<vtx2_idx)|(1u<<vtx3_idx);
+        if(geometry_valid&mask) {
+            if(!GFX_GPU_GEOMETRY_REFERENCE && (geometry_valid&mask)==mask) {
+                if(geometry_reject(vtx1_idx,vtx2_idx,vtx3_idx))return;
+                if(gfx_push_triangle(v1,v2,v3,true))return;
+            }
+            if(geometry_pending&mask) {
+                gfx_flush_vertex_attributes(mask);
+                geometry_materialize(vtx1_idx);
+                geometry_materialize(vtx2_idx);
+                geometry_materialize(vtx3_idx);
+            }
+        }
+    }
 #endif
 
     const uint8_t clip_and = v1->clip_rej & v2->clip_rej & v3->clip_rej;
@@ -1721,7 +2291,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
         else
             tri_diag.direct++;
 #endif
-        gfx_push_triangle(v1, v2, v3);
+        gfx_push_triangle(v1, v2, v3, false);
     }
 #ifdef TARGET_POCKET
     else {
@@ -1731,6 +2301,9 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
 }
 
 static void gfx_sp_geometry_mode(uint32_t clear, uint32_t set) {
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
     rsp.geometry_mode &= ~clear;
     rsp.geometry_mode |= set;
 }
@@ -1756,6 +2329,9 @@ static void gfx_calc_and_set_viewport(const Vp_t *viewport) {
 }
 
 static void gfx_sp_movemem(uint8_t index, uint8_t offset, const void* data) {
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
     switch (index) {
         case G_MV_VIEWPORT:
             gfx_calc_and_set_viewport((const Vp_t *) data);
@@ -1790,6 +2366,9 @@ static void gfx_sp_movemem(uint8_t index, uint8_t offset, const void* data) {
 }
 
 static void gfx_sp_moveword(uint8_t index, uint16_t offset, uint32_t data) {
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
     switch (index) {
         case G_MW_NUMLIGHT:
 #ifdef F3DEX_GBI_2
@@ -1809,6 +2388,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uint32_t data) {
 }
 
 static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile, uint8_t on) {
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
     rsp.texture_scaling_factor.s = sc;
     rsp.texture_scaling_factor.t = tc;
 }
@@ -2008,6 +2590,7 @@ static void gfx_dp_set_fill_color(uint32_t packed_color) {
 }
 
 static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
+    SM64_PERF_SCOPE(SM64_PERF_TRI); SM64_PERF_TOP_SCOPE(SM64_PERF_TOP_TRIANGLE);
     uint32_t saved_other_mode_h = rdp.other_mode_h;
     uint32_t cycle_type = (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE));
 
@@ -2187,6 +2770,12 @@ static void gfx_sp_set_other_mode(uint32_t shift, uint32_t num_bits, uint64_t mo
     uint64_t mask = (((uint64_t)1 << num_bits) - 1) << shift;
     uint64_t om = rdp.other_mode_l | ((uint64_t)rdp.other_mode_h << 32);
     om = (om & ~mask) | mode;
+#if GFX_CPU_DEFERRED_FOG
+    /* The only assignment to other_mode_l: resolve the saved alpha before
+     * any later draw can leave the backend's fog/opaque-shade convention. */
+    if (cpu_fog_pending && ((uint32_t)om >> 30) != G_BL_CLR_FOG)
+        gfx_cpu_flush_fog(0xffffffffu);
+#endif
     rdp.other_mode_l = (uint32_t)om;
     rdp.other_mode_h = (uint32_t)(om >> 32);
 }
@@ -2195,12 +2784,431 @@ static inline void *seg_addr(uintptr_t w1) {
     return (void *) w1;
 }
 
+#ifdef TARGET_OPENFPGA
+/* Decode whole display-list commands so a two-triangle opcode is never half
+ * consumed when the next triangle requires clipping, another alpha, or a
+ * fallback material. Stop at every state change and keep painter order. */
+static unsigned gfx_geometry_decode(const Gfx *cmd, unsigned slot[6]) {
+    unsigned opcode=cmd->words.w0>>24;
+    uint32_t word;
+    unsigned count=1, divisor=2;
+    if(opcode==(uint8_t)G_TRI1) {
+#ifdef F3DEX_GBI_2
+        word=cmd->words.w0;
+#else
+        word=cmd->words.w1;
+#if !defined(F3DEX_GBI) && !defined(F3DLP_GBI)
+        divisor=10;
+#endif
+#endif
+#if defined(F3DEX_GBI) || defined(F3DLP_GBI)
+    } else if(opcode==(uint8_t)G_TRI2) {
+        word=cmd->words.w0; count=2;
+        slot[3]=((cmd->words.w1>>16)&255u)/2;
+        slot[4]=((cmd->words.w1>>8)&255u)/2;
+        slot[5]=(cmd->words.w1&255u)/2;
+#endif
+    } else return 0;
+    slot[0]=((word>>16)&255u)/divisor;
+    slot[1]=((word>>8)&255u)/divisor;
+    slot[2]=(word&255u)/divisor;
+    return count;
+}
+
+static void gfx_geometry_submit(const struct ColorCombiner *comb,int elig,int rgb_in,
+                                uint32_t used,const uint32_t *triangles,unsigned triangle_count,
+                                uint8_t alpha) {
+    const int textured=elig&GFX_VC_TEXTURED;
+    const float bias=(textured &&
+        (rdp.other_mode_h&(3U<<G_MDSFT_TEXTFILT))!=G_TF_POINT)?0.5f:0.0f;
+    gfx_vc_texture_state(comb,textured,bias);
+    uint32_t dirty=used&vc_slot_stale;
+    struct gfx_geometry_upload uploads[32];
+    unsigned count=0;
+    const int32_t du=textured?-rdp.texture_tile.uls*16384+(bias!=0.0f?32768:0):0;
+    const int32_t dv=textured?-rdp.texture_tile.ult*16384+(bias!=0.0f?32768:0):0;
+    gfx_flush_vertex_attributes(dirty);
+    uint32_t remaining=dirty;
+    for(unsigned i=0;remaining;i++,remaining>>=1) if(remaining&1u) {
+        const struct LoadedVertex *v=&rsp.loaded_vertices[i];
+        const struct GeometryVertex *gv=&geometry_vertices[i];
+        const struct GeometryContext *context=&geometry_contexts[gv->context];
+        struct gfx_geometry_upload *upload=&uploads[count++];
+        uint16_t rgb=0xffff;
+        if(rgb_in>=0) {
+            struct RGBA tmp;
+            const struct RGBA *color=gfx_vc_resolve(comb->shader_input_mapping[0][rgb_in],v,v,&tmp);
+            rgb=((uint16_t)(color->r>>3)<<11)|((uint16_t)(color->g>>2)<<5)|(color->b>>3);
+        }
+        upload->words[0]=i;
+        upload->words[1]=(uint16_t)gv->pos[0]|((uint32_t)(uint16_t)gv->pos[1]<<16);
+        upload->words[2]=(uint16_t)gv->pos[2]|((uint32_t)rgb<<16);
+        upload->words[3]=textured?(uint32_t)((int32_t)v->u*2048+du):0;
+        upload->words[4]=textured?(uint32_t)((int32_t)v->v*2048+dv):0;
+        upload->matrix=context->matrix; upload->serial=context->serial;
+    }
+    if(buf_vbo_len>0)gfx_flush();
+    gfx_gpu_geometry_batch(uploads,count,triangles,triangle_count,alpha);
+    vc_slot_stale&=~dirty;
+    sm64_geometry_triangles+=triangle_count;
+}
+#include "gfx_geometry_cache.h"
+
+static Gfx *gfx_geometry_run(Gfx *first) {
+    SM64_PERF_SCOPE(SM64_PERF_TRI);
+    Gfx *cached=gfx_geometry_cached_run(first);
+    if(cached!=first)return cached;
+    Gfx *cmd=first;
+    struct ColorCombiner *comb=NULL;
+    int rgb_in=-1, alpha_in=-1, elig=0;
+    bool use_fog,use_alpha,use_texture;
+    uint32_t triangles[64], used=0;
+    unsigned triangle_count=0, consumed=0;
+    uint8_t alpha=255;
+    unsigned cull=((rsp.geometry_mode&G_CULL_FRONT)?1u:0u)
+                 |((rsp.geometry_mode&G_CULL_BACK)?2u:0u);
+    for(;;) {
+        unsigned slot[6];
+        unsigned n=gfx_geometry_decode(cmd,slot);
+        if(!n || triangle_count+n>64)break;
+        uint32_t mask=0;
+        for(unsigned i=0;i<3*n;i++) {
+            if(slot[i]>=32)goto submit; /* original path handles this opcode */
+            mask|=1u<<slot[i];
+        }
+        if((geometry_valid&mask)!=mask)break;
+        if(!comb) {
+            comb=gfx_prepare_triangle_material(&use_fog,&use_alpha,&use_texture);
+            elig=gfx_gpu_vtx_cache_begin(&rgb_in,&alpha_in);
+            if(!elig
+                || (rgb_in>=0 && comb->shader_input_mapping[0][rgb_in]==CC_LOD)
+                || (alpha_in>=0 && comb->shader_input_mapping[1][alpha_in]==CC_LOD))
+                return first;
+        }
+        if(!use_fog && alpha_in>=0 && comb->shader_input_mapping[1][alpha_in]==CC_SHADE)
+            for(unsigned i=0;i<3*n;i++)if(geometry_vertices[slot[i]].fog)goto submit;
+        unsigned reject[2]; uint8_t candidate_alpha[2];
+        uint8_t next_alpha=alpha;
+        unsigned next_count=triangle_count;
+        for(unsigned i=0;i<n;i++) {
+            unsigned *v=&slot[3*i];
+            reject[i]=geometry_reject(v[0],v[1],v[2]);
+            candidate_alpha[i]=255;
+            if(reject[i])continue;
+            if(alpha_in>=0) {
+                struct RGBA tmp;
+                const struct LoadedVertex *vertex=&rsp.loaded_vertices[v[0]];
+                candidate_alpha[i]=(use_fog && comb->shader_input_mapping[1][alpha_in]==CC_SHADE)
+                    ?255:gfx_vc_resolve(comb->shader_input_mapping[1][alpha_in],vertex,vertex,&tmp)->a;
+            }
+            if(next_count && candidate_alpha[i]!=next_alpha)goto submit;
+            next_alpha=candidate_alpha[i]; next_count++;
+        }
+        for(unsigned i=0;i<n;i++) if(!reject[i]) {
+            unsigned *v=&slot[3*i];
+            triangles[triangle_count++]=v[0]|(v[1]<<5)|(v[2]<<10)|(cull<<15);
+            used|=(1u<<v[0])|(1u<<v[1])|(1u<<v[2]);
+        }
+        alpha=next_alpha; consumed+=n; cmd++;
+    }
+submit:
+#ifdef TARGET_POCKET
+    tri_diag.total+=consumed;
+#endif
+    if(!triangle_count)return cmd;
+    gfx_geometry_submit(comb,elig,rgb_in,used,triangles,triangle_count,alpha);
+    return cmd;
+}
+#endif
+
+
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP
+/* Return the original clip/cull rejection class, without counters or draws.
+ * The caller commits counters only after accepting the WHOLE TRI command. */
+static inline int gfx_cpu_batch_reject(const struct LoadedVertex *v1,
+                                      const struct LoadedVertex *v2,
+                                      const struct LoadedVertex *v3) {
+    if (v1->clip_rej & v2->clip_rej & v3->clip_rej) return 1;
+    if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
+        rspv_t w1_inv = v1->w_inv;
+        rspv_t w2_inv = v2->w_inv;
+        rspv_t w3_inv = v3->w_inv;
+        rspv_t dx1 = RSPV_MUL(v1->x, w1_inv) - RSPV_MUL(v2->x, w2_inv);
+        rspv_t dy1 = RSPV_MUL(v1->y, w1_inv) - RSPV_MUL(v2->y, w2_inv);
+        rspv_t dx2 = RSPV_MUL(v3->x, w3_inv) - RSPV_MUL(v2->x, w2_inv);
+        rspv_t dy2 = RSPV_MUL(v3->y, w3_inv) - RSPV_MUL(v2->y, w2_inv);
+        float cross = dx1 * dy2 - dy1 * dx2;
+        if ((v1->w < 0) ^ (v2->w < 0) ^ (v3->w < 0)) cross = -cross;
+        switch (rsp.geometry_mode & G_CULL_BOTH) {
+            case G_CULL_FRONT: if (cross <= 0.0f) return 2; break;
+            case G_CULL_BACK: if (cross >= 0.0f) return 2; break;
+            case G_CULL_BOTH: return 2;
+        }
+    }
+    return 0;
+}
+
+/* A prepared slot has exactly the seven immutable load payload words.
+ * Preserve the cached path's float operations and rounding before storing;
+ * projection uses x/y/w scaled by 1/256, but depth uses the true reciprocal.
+ * This bounded run never supplies an externally computed exact depth. */
+static inline void gfx_cpu_prepare_clip(struct gfx_vc_prepared *d,
+                                       const struct LoadedVertex *v,
+                                       float u, float tex_v, uint16_t rgb) {
+    float df = RSPV_TO_FLOAT(v->w_inv) * 1073741824.0f;
+    if (df < 1.0f) df = 1.0f;
+    else if (df > 2147483520.0f) df = 2147483520.0f;
+    int32_t qx = (int32_t)lrintf(RSPV_TO_FLOAT(v->x) * 256.0f);
+    int32_t qy = (int32_t)lrintf(RSPV_TO_FLOAT(v->y) * 256.0f);
+    int32_t qw = (int32_t)lrintf(RSPV_TO_FLOAT(v->w) * 256.0f);
+    int32_t qu = (int32_t)lrintf(u * 65536.0f);
+    int32_t qv = (int32_t)lrintf(tex_v * 65536.0f);
+    uint32_t qd = (uint32_t)lrintf(df);
+#if defined(__riscv)
+    /* Keep the existing conversion scheduling barrier; no changed rounding. */
+    __asm__ volatile ("" : "+r"(qx), "+r"(qy), "+r"(qw),
+                          "+r"(qu), "+r"(qv), "+r"(qd));
+#endif
+    d->x = qx; d->y = qy; d->w = qw;
+    d->u = qu; d->v = qv; d->rgb = rgb; d->depth = qd;
+}
+
+/* Complete one fallback triangle using an already computed rejection
+ * class. The exact original post-cull clip/push tail follows below. */
+static void gfx_cpu_push_checked(unsigned a, unsigned b, unsigned c, unsigned reject) {
+    struct LoadedVertex *v1 = &rsp.loaded_vertices[a];
+    struct LoadedVertex *v2 = &rsp.loaded_vertices[b];
+    struct LoadedVertex *v3 = &rsp.loaded_vertices[c];
+#ifdef TARGET_POCKET
+    tri_diag.total++;
+    if (reject == 1) tri_diag.clip_reject++;
+    else if (reject == 2) tri_diag.cull_reject++;
+#endif
+    if (reject) return;
+    const uint8_t clip_and = 0;
+#ifdef GFX_MANUAL_CLIPPING
+    if (!gfx_clip_triangle(v1, v2, v3, clip_and))
+#endif
+    {
+#ifdef TARGET_POCKET
+        const uint8_t clip_or = v1->clip_rej | v2->clip_rej | v3->clip_rej;
+        if (clip_or)
+            tri_diag.clipped++;
+        else
+            tri_diag.direct++;
+#endif
+        gfx_push_triangle(v1, v2, v3, false);
+    }
+#ifdef TARGET_POCKET
+    else {
+        tri_diag.clipped++;
+    }
+#endif
+}
+
+/* A run ends at EVERY non-triangle command, including G_VTX. Loaded slots,
+ * material, viewport, texture and alpha are therefore immutable throughout.
+ * Store the ORIGINAL per-triangle dirty masks, not one reordered union of
+ * uploads: backend packets remain load[0],load[1],load[2],draw for each tri. */
+static __attribute__((noinline)) Gfx *gfx_cpu_indexed_run(Gfx *cmd) {
+    SM64_PERF_SCOPE(SM64_PERF_TRI); SM64_PERF_TOP_SCOPE(SM64_PERF_TOP_TRIANGLE);
+#if GFX_LOAD_SUBMIT_OVERLAP
+    struct gfx_vc_prepared *payload = load_submit_payload;
+    uint32_t *jobs = load_submit_jobs;
+#else
+    struct gfx_vc_prepared payload[32];
+    uint32_t jobs[64];
+#endif
+    unsigned count = 0, consumed = 0;
+    unsigned slot[6], reject[2], n = 0, checked = 0;
+    bool fallback = false;
+    uint32_t stale = 0, prepared = 0;
+    struct ColorCombiner *comb = NULL;
+    int textured = 0, rgb_in = -1;
+    uint8_t alpha = 255;
+    float uofs = 0.0f, vofs = 0.0f, bias = 0.0f;
+    for (;;) {
+        n = gfx_geometry_decode(cmd, slot);
+        checked = 0;
+        if (!n || consumed + n > 64) break;
+        unsigned live = 0;
+        for (unsigned t = 0; t < n; ++t) {
+            unsigned *s = &slot[3*t];
+            if ((s[0] | s[1] | s[2]) >= 32) goto fallback_command;
+            const struct LoadedVertex *v1 = &rsp.loaded_vertices[s[0]];
+            const struct LoadedVertex *v2 = &rsp.loaded_vertices[s[1]];
+            const struct LoadedVertex *v3 = &rsp.loaded_vertices[s[2]];
+            reject[t] = gfx_cpu_batch_reject(v1, v2, v3);
+            checked = t + 1;
+            if (reject[t]) continue;
+            if (v1->clip_rej | v2->clip_rej | v3->clip_rej) goto fallback_command;
+            const float w1 = RSPV_TO_FLOAT(v1->w);
+            const float w2 = RSPV_TO_FLOAT(v2->w);
+            const float w3 = RSPV_TO_FLOAT(v3->w);
+            /* Positive IEEE binary32 encodings are strictly ordered.
+             * This accepts exactly 0 < w < 32767, excluding both zeros,
+             * infinities and every NaN. Equality is then bit equality.
+             * memcpy avoids aliasing assumptions; no projection math changes. */
+            uint32_t wb1, wb2, wb3;
+            memcpy(&wb1, &w1, sizeof(wb1));
+            memcpy(&wb2, &w2, sizeof(wb2));
+            memcpy(&wb3, &w3, sizeof(wb3));
+            if (wb1 - 1u >= 0x46fffdffu ||
+                wb2 - 1u >= 0x46fffdffu ||
+                wb3 - 1u >= 0x46fffdffu ||
+                (wb1 == wb2 && wb1 == wb3)) goto fallback_command;
+            ++live;
+        }
+        if (live && !comb) {
+            bool use_fog, use_alpha, use_texture;
+            comb = gfx_prepare_triangle_material(&use_fog, &use_alpha, &use_texture);
+            const int elig = triangle_vc_elig;
+            rgb_in = triangle_vc_rgb_input;
+            const int alpha_in = triangle_vc_alpha_input;
+            if (!elig || (rgb_in >= 0 && comb->shader_input_mapping[0][rgb_in] == CC_LOD))
+                goto fallback_command;
+            if (alpha_in >= 0) {
+                const uint8_t source = comb->shader_input_mapping[1][alpha_in];
+                if (source == CC_LOD || (source == CC_SHADE && !use_fog)) goto fallback_command;
+                if (source != CC_SHADE) {
+                    struct RGBA tmp;
+                    const struct LoadedVertex *v = &rsp.loaded_vertices[slot[0]];
+                    alpha = gfx_vc_resolve(source, v, v, &tmp)->a;
+                }
+            }
+            textured = elig & GFX_VC_TEXTURED;
+            uofs = textured ? (float)(rdp.texture_tile.uls * 8) : 0.0f;
+            vofs = textured ? (float)(rdp.texture_tile.ult * 8) : 0.0f;
+            bias = (textured &&
+                (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) ? 0.5f : 0.0f;
+            gfx_vc_texture_state(comb, textured, bias);
+            stale = vc_slot_stale;
+        }
+        for (unsigned t = 0; t < n; ++t) {
+#ifdef TARGET_POCKET
+            tri_diag.total++;
+            if (reject[t] == 1) tri_diag.clip_reject++;
+            else if (reject[t] == 2) tri_diag.cull_reject++;
+            else tri_diag.direct++;
+#endif
+            if (reject[t]) continue;
+            unsigned *s = &slot[3*t];
+            unsigned dirty = ((stale >> s[0]) & 1u) |
+                             (((stale >> s[1]) & 1u) << 1) |
+                             (((stale >> s[2]) & 1u) << 2);
+            const uint32_t used = (1u << s[0]) | (1u << s[1]) | (1u << s[2]);
+            prepared |= stale & used;
+            jobs[count++] = s[0] | (s[1] << 5) | (s[2] << 10) | (dirty << 15);
+            stale &= ~used;
+        }
+        consumed += n;
+        ++cmd;
+    }
+    goto submit;
+fallback_command:
+    /* Reject work has no side effects. Complete only the unvisited TRI2
+     * half, then submit the accepted prefix before this whole fallback
+     * command. A material change cannot intervene inside a TRI command. */
+    for (unsigned t = checked; t < n; ++t) {
+        const unsigned *s = &slot[3*t];
+        reject[t] = gfx_cpu_batch_reject(&rsp.loaded_vertices[s[0]],
+                                       &rsp.loaded_vertices[s[1]],
+                                       &rsp.loaded_vertices[s[2]]);
+    }
+    fallback = true;
+submit:
+    if (count) {
+        /* Only triangle commands have been consumed: slots and material are
+         * still unchanged. Prepare unique dirty slots away from the hot job
+         * scan; jobs retain every original load/draw ordering decision. */
+        for (unsigned i = 0; prepared; ++i, prepared >>= 1) {
+            if (!(prepared & 1u)) continue;
+            const struct LoadedVertex *v = &rsp.loaded_vertices[i];
+            float u = 0.0f, tex_v = 0.0f;
+            if (textured) {
+                u = (RSPV_TO_FLOAT(v->u) - uofs) / 32.0f + bias;
+                tex_v = (RSPV_TO_FLOAT(v->v) - vofs) / 32.0f + bias;
+            }
+            /* Preserve the float-record boundary before Q16 conversion:
+             * fast-math must not fuse/reassociate UV scale and rounding. */
+#if defined(__riscv)
+            __asm__ volatile ("" : "+f"(u), "+f"(tex_v));
+#endif
+            uint16_t rgb = 0xffff;
+            if (rgb_in >= 0) {
+                struct RGBA tmp;
+                const struct RGBA *c = gfx_vc_resolve(comb->shader_input_mapping[0][rgb_in], v, v, &tmp);
+                rgb = ((uint16_t)(c->r >> 3) << 11) |
+                      ((uint16_t)(c->g >> 2) << 5) | (c->b >> 3);
+            }
+            gfx_cpu_prepare_clip(&payload[i], v, u, tex_v, rgb);
+        }
+        if (buf_vbo_len) gfx_flush();
+#if GFX_LOAD_SUBMIT_OVERLAP
+        if (!fallback && (cmd->words.w0 >> 24) == (uint8_t)G_VTX) {
+            load_submit_alpha = alpha;
+            load_submit_count = count;
+            load_submit_stats[0]++;
+        } else
+#endif
+        {
+            gfx_gpu_vtx_cache_batch(payload, jobs, count, alpha);
+        }
+        vc_slot_stale = stale;
+    }
+    if (fallback) {
+        for (unsigned t = 0; t < n; ++t) {
+            const unsigned *s = &slot[3*t];
+            gfx_cpu_push_checked(s[0], s[1], s[2], reject[t]);
+        }
+        ++cmd;
+    }
+    return cmd;
+}
+#endif
+
 #define C0(pos, width) ((cmd->words.w0 >> (pos)) & ((1U << width) - 1))
 #define C1(pos, width) ((cmd->words.w1 >> (pos)) & ((1U << width) - 1))
+
+/* Ordinary state commands cannot prepare a new triangle material. Only
+ * rectangles need a second invalidation after their internal triangles.
+ * The optional worker keeps its original outer classification/dispatch. */
+static inline __attribute__((always_inline)) void gfx_dl_invalidate_material(void) {
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP
+    triangle_material_ready = false;
+#endif
+}
 
 static void gfx_run_dl(Gfx* cmd) {
     for (;;) {
         uint32_t opcode = cmd->words.w0 >> 24;
+#if defined(TARGET_OPENFPGA) && GFX_GPU_GEOMETRY_WORKER_APP
+        const bool triangle_opcode=(opcode==(uint8_t)G_TRI1
+#if defined(F3DEX_GBI_2) || defined(F3DEX_GBI) || defined(F3DLP_GBI)
+           || opcode==(uint8_t)G_TRI2
+#endif
+        );
+        const bool material_opcode=!triangle_opcode
+            && opcode!=(uint8_t)G_VTX && opcode!=(uint8_t)G_MTX
+            && opcode!=(uint8_t)G_POPMTX && opcode!=(uint8_t)G_DL
+            && opcode!=(uint8_t)G_ENDDL;
+        if(material_opcode)triangle_material_ready=false;
+#if GFX_GPU_GEOMETRY_WORKER_APP
+        if(vertex_attributes_pending && (opcode==(uint8_t)G_MTX || opcode==(uint8_t)G_POPMTX
+           || opcode==(uint8_t)G_MOVEMEM || opcode==(uint8_t)G_MOVEWORD
+           || opcode==(uint8_t)G_TEXTURE
+#ifdef F3DEX_GBI_2
+           || opcode==(uint8_t)G_GEOMETRYMODE
+#else
+           || opcode==(uint8_t)G_SETGEOMETRYMODE || opcode==(uint8_t)G_CLEARGEOMETRYMODE
+#endif
+           ))gfx_flush_vertex_attributes(0xffffffffu);
+        if(!GFX_GPU_GEOMETRY_REFERENCE && triangle_opcode && geometry_valid) {
+            Gfx *next=gfx_geometry_run(cmd);
+            if(next!=cmd) {cmd=next;continue;}
+        }
+#endif /* GFX_GPU_GEOMETRY_WORKER_APP */
+#endif
 
         switch (opcode) {
             // RSP commands:
@@ -2219,6 +3227,7 @@ static void gfx_run_dl(Gfx* cmd) {
 #endif
                 break;
             case G_MOVEMEM:
+                gfx_dl_invalidate_material();
 #ifdef F3DEX_GBI_2
                 gfx_sp_movemem(C0(0, 8), C0(8, 8) * 8, seg_addr(cmd->words.w1));
 #else
@@ -2226,6 +3235,7 @@ static void gfx_run_dl(Gfx* cmd) {
 #endif
                 break;
             case (uint8_t)G_MOVEWORD:
+                gfx_dl_invalidate_material();
 #ifdef F3DEX_GBI_2
                 gfx_sp_moveword(C0(16, 8), C0(0, 16), cmd->words.w1);
 #else
@@ -2233,6 +3243,7 @@ static void gfx_run_dl(Gfx* cmd) {
 #endif
                 break;
             case (uint8_t)G_TEXTURE:
+                gfx_dl_invalidate_material();
 #ifdef F3DEX_GBI_2
                 gfx_sp_texture(C1(16, 16), C1(0, 16), C0(11, 3), C0(8, 3), C0(1, 7));
 #else
@@ -2261,17 +3272,28 @@ static void gfx_run_dl(Gfx* cmd) {
                 return;
 #ifdef F3DEX_GBI_2
             case G_GEOMETRYMODE:
+                gfx_dl_invalidate_material();
                 gfx_sp_geometry_mode(~C0(0, 24), cmd->words.w1);
                 break;
 #else
             case (uint8_t)G_SETGEOMETRYMODE:
+                gfx_dl_invalidate_material();
                 gfx_sp_geometry_mode(0, cmd->words.w1);
                 break;
             case (uint8_t)G_CLEARGEOMETRYMODE:
+                gfx_dl_invalidate_material();
                 gfx_sp_geometry_mode(cmd->words.w1, 0);
                 break;
 #endif
             case (uint8_t)G_TRI1:
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP
+                /* A valid ineligible material cannot emit a cached run.
+                 * Keep its original handler without speculative culling. */
+                if (!triangle_material_ready || triangle_vc_elig) {
+                    Gfx *next = gfx_cpu_indexed_run(cmd);
+                    if (next != cmd) { cmd = next; continue; }
+                }
+#endif
 #ifdef F3DEX_GBI_2
                 gfx_sp_tri1(C0(16, 8) / 2, C0(8, 8) / 2, C0(0, 8) / 2);
 #elif defined(F3DEX_GBI) || defined(F3DLP_GBI)
@@ -2282,11 +3304,20 @@ static void gfx_run_dl(Gfx* cmd) {
                 break;
 #if defined(F3DEX_GBI) || defined(F3DLP_GBI)
             case (uint8_t)G_TRI2:
+#if defined(TARGET_OPENFPGA) && !GFX_GPU_GEOMETRY_WORKER_APP
+                /* A valid ineligible material cannot emit a cached run.
+                 * Keep its original handler without speculative culling. */
+                if (!triangle_material_ready || triangle_vc_elig) {
+                    Gfx *next = gfx_cpu_indexed_run(cmd);
+                    if (next != cmd) { cmd = next; continue; }
+                }
+#endif
                 gfx_sp_tri1(C0(16, 8) / 2, C0(8, 8) / 2, C0(0, 8) / 2);
                 gfx_sp_tri1(C1(16, 8) / 2, C1(8, 8) / 2, C1(0, 8) / 2);
                 break;
 #endif
             case (uint8_t)G_SETOTHERMODE_L:
+                gfx_dl_invalidate_material();
 #ifdef F3DEX_GBI_2
                 gfx_sp_set_other_mode(31 - C0(8, 8) - C0(0, 8), C0(0, 8) + 1, cmd->words.w1);
 #else
@@ -2294,6 +3325,7 @@ static void gfx_run_dl(Gfx* cmd) {
 #endif
                 break;
             case (uint8_t)G_SETOTHERMODE_H:
+                gfx_dl_invalidate_material();
 #ifdef F3DEX_GBI_2
                 gfx_sp_set_other_mode(63 - C0(8, 8) - C0(0, 8), C0(0, 8) + 1, (uint64_t) cmd->words.w1 << 32);
 #else
@@ -2303,36 +3335,47 @@ static void gfx_run_dl(Gfx* cmd) {
 
             // RDP Commands:
             case G_SETTIMG:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_texture_image(C0(21, 3), C0(19, 2), C0(0, 10), seg_addr(cmd->words.w1));
                 break;
             case G_LOADBLOCK:
+                gfx_dl_invalidate_material();
                 gfx_dp_load_block(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
                 break;
             case G_LOADTILE:
+                gfx_dl_invalidate_material();
                 gfx_dp_load_tile(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
                 break;
             case G_SETTILE:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_tile(C0(21, 3), C0(19, 2), C0(9, 9), C0(0, 9), C1(24, 3), C1(20, 4), C1(18, 2), C1(14, 4), C1(10, 4), C1(8, 2), C1(4, 4), C1(0, 4));
                 break;
             case G_SETTILESIZE:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_tile_size(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
                 break;
             case G_LOADTLUT:
+                gfx_dl_invalidate_material();
                 gfx_dp_load_tlut(C1(24, 3), C1(14, 10));
                 break;
             case G_SETENVCOLOR:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_env_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
             case G_SETPRIMCOLOR:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_prim_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
             case G_SETFOGCOLOR:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_fog_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
             case G_SETFILLCOLOR:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_fill_color(cmd->words.w1);
                 break;
             case G_SETCOMBINE:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_combine_mode(
                     color_comb(C0(20, 4), C1(28, 4), C0(15, 5), C1(15, 3)),
                     color_comb(C0(12, 3), C1(12, 3), C0(9, 3), C1(9, 3)));
@@ -2344,6 +3387,7 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_TEXRECT:
             case G_TEXRECTFLIP:
             {
+                gfx_dl_invalidate_material();
                 int32_t lrx, lry, tile, ulx, uly;
                 uint32_t uls, ult, dsdx, dtdy;
 #ifdef F3DEX_GBI_2E
@@ -2371,9 +3415,11 @@ static void gfx_run_dl(Gfx* cmd) {
                 dtdy = C1(0, 16);
 #endif
                 gfx_dp_texture_rectangle(ulx, uly, lrx, lry, tile, uls, ult, dsdx, dtdy, opcode == G_TEXRECTFLIP);
+                gfx_dl_invalidate_material();
                 break;
             }
             case G_FILLRECT:
+                gfx_dl_invalidate_material();
 #ifdef F3DEX_GBI_2E
             {
                 int32_t lrx, lry, ulx, uly;
@@ -2383,27 +3429,53 @@ static void gfx_run_dl(Gfx* cmd) {
                 ulx = (int32_t)(C0(0, 24) << 8) >> 8;
                 uly = (int32_t)(C1(0, 24) << 8) >> 8;
                 gfx_dp_fill_rectangle(ulx, uly, lrx, lry);
+                gfx_dl_invalidate_material();
                 break;
             }
 #else
                 gfx_dp_fill_rectangle(C1(12, 12), C1(0, 12), C0(12, 12), C0(0, 12));
+                gfx_dl_invalidate_material();
                 break;
 #endif
             case G_SETSCISSOR:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_scissor(C1(24, 2), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
                 break;
             case G_SETZIMG:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_z_image(seg_addr(cmd->words.w1));
                 break;
             case G_SETCIMG:
+                gfx_dl_invalidate_material();
                 gfx_dp_set_color_image(C0(21, 3), C0(19, 2), C0(0, 11), seg_addr(cmd->words.w1));
                 break;
+            default:
+                /* Unknown/no-op commands used to invalidate the memo too.
+                 * GBI2 calls TRI2 a triangle in the old classifier even
+                 * though this switch does not implement that opcode. */
+#ifdef F3DEX_GBI_2
+                if (opcode != (uint8_t)G_TRI2)
+#endif
+                    gfx_dl_invalidate_material();
+                break;
         }
+#if defined(TARGET_OPENFPGA) && GFX_GPU_GEOMETRY_WORKER_APP
+        // Rectangles restore temporary combiner state after their internal
+        // triangles, so invalidate again before the next display-list opcode.
+        if(material_opcode)triangle_material_ready=false;
+#endif
         ++cmd;
     }
 }
 
 static void gfx_sp_reset() {
+#ifdef TARGET_OPENFPGA
+#if GFX_GPU_GEOMETRY_WORKER_APP
+    gfx_flush_vertex_attributes(0xffffffffu);
+#endif
+    triangle_material_ready=false;
+    ++vertex_state_epoch;
+#endif
     rsp.modelview_matrix_stack_size = 1;
     rsp.current_num_lights = 2;
     rsp.lights_changed = true;
@@ -2467,6 +3539,12 @@ struct GfxRenderingAPI *gfx_get_current_rendering_api(void) {
 }
 
 void gfx_start_frame(void) {
+#if LOAD_ALIAS_ENABLED
+    load_alias_dirty=3;load_alias_controls_valid=0;
+#endif
+#ifdef TARGET_OPENFPGA
+    ++vertex_state_epoch;
+#endif
     gfx_wapi->handle_events();
     gfx_wapi->get_dimensions(&gfx_current_dimensions.width, &gfx_current_dimensions.height);
     if (gfx_current_dimensions.height == 0) {
@@ -2478,6 +3556,10 @@ void gfx_start_frame(void) {
     inv_ratio_x = (float)SCREEN_WIDTH / (float)gfx_current_dimensions.width;
     inv_ratio_y = (float)SCREEN_HEIGHT / (float)gfx_current_dimensions.height;
     gfx_current_dimensions.aspect_ratio = (float)gfx_current_dimensions.width / (float)gfx_current_dimensions.height;
+    /* Preserve the original rounded aspect before the quotient: fast-math
+     * must not reassociate it through the width/height expression above. */
+    volatile float rounded_aspect = gfx_current_dimensions.aspect_ratio;
+    gfx_vertex_aspect_scale = (4.0f / 3.0f) / rounded_aspect;
 }
 
 void gfx_run(Gfx *commands) {
@@ -2496,6 +3578,10 @@ void gfx_run(Gfx *commands) {
         return;
     }
     dropped_frame = false;
+#ifdef TARGET_OPENFPGA
+    uint32_t perf_render_begin=sm64_perf_clock();
+    sm64_perf_render_begin(perf_render_begin);
+#endif
 
 #ifdef TARGET_POCKET
     uint32_t _t0 = PROF_TMR();
@@ -2510,7 +3596,12 @@ void gfx_run(Gfx *commands) {
 #ifdef TARGET_POCKET
     uint32_t _t1 = PROF_TMR();
 #endif
-    gfx_run_dl(commands);
+    { SM64_PERF_SCOPE(SM64_PERF_DL); gfx_run_dl(commands); }
+#if GFX_CPU_DEFERRED_FOG
+    /* Fog configuration can change between frames. Finish the last pending
+     * batch now; earlier overwritten batches avoided the unused alpha work. */
+    gfx_cpu_flush_fog(0xffffffffu);
+#endif
 #ifdef TARGET_POCKET
     uint32_t _t2 = PROF_TMR();
 #endif
@@ -2520,6 +3611,9 @@ void gfx_run(Gfx *commands) {
 #endif
     gfx_rapi->end_frame();
     gfx_wapi->swap_buffers_begin();
+#ifdef TARGET_OPENFPGA
+    sm64_perf_render_end(perf_render_begin,sm64_perf_clock());
+#endif
 #ifdef TARGET_POCKET
     uint32_t _t4 = PROF_TMR();
     uint32_t frame_ticks = _t0 - prof_prev_t0;   /* true frame-to-frame period */

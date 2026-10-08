@@ -23,6 +23,7 @@
 #ifdef TARGET_OPENFPGA
 #include "pocket/audio_pocket.h"
 #include "pocket/wm_pocket.h"
+#include "pocket/perf_pocket.h"
 #include "gfx/gfx_gpu.h"
 #else
 #include "audio/audio_sb16.h"
@@ -110,8 +111,14 @@ void send_display_list(struct SPTask *spTask) {
 #undef printf
 
 void produce_one_frame(void) {
+#ifdef TARGET_OPENFPGA
+    uint32_t perf_begin=sm64_perf_step_begin();
+#endif
     gfx_start_frame();
     game_loop_one_iteration();
+#ifdef TARGET_OPENFPGA
+    uint32_t perf_game_end=sm64_perf_clock();
+#endif
 
     if (configEnableSound) {
 #ifdef TARGET_OPENFPGA
@@ -159,7 +166,13 @@ void produce_one_frame(void) {
 #endif
     }
 
+#ifdef TARGET_OPENFPGA
+    uint32_t perf_audio_end=sm64_perf_clock();
+#endif
     gfx_end_frame();
+#ifdef TARGET_OPENFPGA
+    sm64_perf_step_end(perf_begin,perf_game_end,perf_audio_end,sm64_perf_clock());
+#endif
 }
 
 #ifdef TARGET_WEB
