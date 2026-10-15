@@ -15,6 +15,7 @@ and the LICENSES/ directory.
 
 * src/sdk/musl/ (and any bundled copies)
     musl libc — Copyright (c) the musl contributors — MIT License.
+    The complete upstream notice is retained in src/sdk/musl/COPYRIGHT.
 
 * runtime/bank.ofsf and any *.ofsf SoundFont banks
     SC-55 SoundFont converted (via tools/sf2_to_ofsf) from

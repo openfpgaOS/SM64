@@ -44,9 +44,10 @@ BUILD  = $(SM64)/build/us_pocket
 # nothing derived from a ROM — is distributed with this project.
 ASSET_BLOBS ?=
 PROFILE ?= 0
-# Low-overhead hardware snapshots, opened with Select+L+R. The detailed UART
+# Normal builds use the qualified renderer profiles without instrumentation.
+# Opt into hardware snapshots with PERF_DIAG=1 (Select+L+R). The detailed UART
 # profiler remains separate: its per-triangle timers perturb GPU traffic.
-PERF_DIAG ?= 1
+PERF_DIAG ?= 0
 ifeq ($(PROFILE),1)
 override PERF_DIAG := 0
 endif

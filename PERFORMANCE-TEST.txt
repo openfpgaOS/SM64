@@ -1,6 +1,10 @@
-Current SM64 performance build (2026-10-08)
+SM64 normal and diagnostic builds (2026-10-14)
 
-The default PERF_DIAG=1 build displays PERF F11 PREP. Play Bob-omb Battlefield
+The default build is PROFILE=0 PERF_DIAG=0 and uses the qualified renderer
+profiles without instrumentation. To request the separate panel build, use:
+  make -C src/sm64 PERF_DIAG=1
+
+The explicit PERF_DIAG=1 build displays PERF F11 PREP. Play Bob-omb Battlefield
 with the panel hidden, keep the same busy view for at least five seconds, then
 press Select+L+R to freeze the last completed snapshot. Repeat the chord to
 close it. FPS/LCD count rendered frames/presentations; the remaining times

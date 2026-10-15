@@ -40,6 +40,10 @@ PREV="${PREV:-}"
 PUBLISH="${PUBLISH:-0}"
 
 [ -n "$CORE" ] || err "usage: make release CORE=<name> [PREV=<tag>] [PUBLISH=1]"
+
+# This checkout is source only. Refuse before authentication or network access.
+[ "$CORE" != "sm64" ] || err "SM64 binary publishing is disabled; see DISTRIBUTION.md."
+[ -n "${OF_ALLOW_BINARY_DIST:-}" ] || err "binary publishing is disabled in this repository (SOURCE ONLY)."
 command -v gh  >/dev/null 2>&1 || err "the GitHub CLI ('gh') is not installed."
 command -v git >/dev/null 2>&1 || err "git is not installed."
 

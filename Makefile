@@ -410,6 +410,6 @@ distclean: clean
 check-dist:
 	@! git ls-files | grep -iE '\.(elf|zip|z64|n64|v64)$$' || { \
 		echo "error: a built artifact or ROM image is tracked in git"; exit 1; }
-	@echo "check-dist: OK (no tracked binaries or ROM images)"
+	@echo "check-dist: OK (no tracked application ELFs, ZIPs or ROM images)"
 
 .PHONY: all help setup core build debug test copy package release push tools clean distclean check-dist

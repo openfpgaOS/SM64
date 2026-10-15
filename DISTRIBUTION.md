@@ -100,12 +100,14 @@ Four places refuse to produce or publish a bundle:
 | `src/sm64/Makefile` → `package` | Hard refusal, no override |
 | `scripts/package.sh` | Refuses unless `OF_ALLOW_BINARY_DIST` is set |
 | `Makefile` → `release` | Refuses unless `OF_ALLOW_BINARY_DIST` is set |
-| `scripts/release.sh` | Refuses unless `OF_ALLOW_BINARY_DIST` is set |
+| `scripts/release.sh` | Always refuses SM64; other fixture/core use requires `OF_ALLOW_BINARY_DIST` |
 
-Only the first is durable. The other three live in SDK-owned files that
+The SM64 Makefile is application-owned. The other three live in SDK-owned files that
 `make push DEST=...` rsyncs from an upstream openfpgaSDK checkout and can
 silently revert — upstream the same change if you can.
 
-The `OF_ALLOW_BINARY_DIST` escape hatch exists because those three scripts are
-SDK-generic and other cores may legitimately be redistributable. **It is not
-an escape hatch for this core**, which is blocked by reasons 1 and 2 above.
+The `OF_ALLOW_BINARY_DIST` escape hatch exists for SDK-generic workflows and
+offline packaging fixtures for other cores. It is not an escape hatch for
+SM64: both the application package target and `scripts/release.sh sm64`
+refuse even when it is set. The publisher checks this before authentication
+or network access.
