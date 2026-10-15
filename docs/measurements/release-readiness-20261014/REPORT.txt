@@ -1,0 +1,52 @@
+SM64 release readiness — 2026-10-14
+
+The normal local Pocket build is ready for review, with the existing
+source-only distribution policy retained. No deployment, commit or push.
+
+Changes:
+- Default PERF_DIAG is now 0. Explicit diagnostic/UART/fallback modes remain
+  available in their separate object directories.
+- README now documents the actual os30 ELF/runtime layout and build commands,
+  replacing obsolete firmware paths, memory map and 110 MHz claims.
+- Direct scripts/release.sh sm64 now refuses before gh authentication or
+  network activity, including when the generic fixture opt-in is set.
+- Performance/distribution notes and check-dist wording match those behaviors.
+
+Validation:
+The default make -C src/sm64 -j4 recompiled 298 C translation units, including
+both frozen renderer profiles, and reproduced the full retained normal ELF:
+fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b.
+This was a full source recompilation using existing extracted assets, not a
+fresh ROM extraction. Local previous normal and diagnostic artifacts remain.
+
+The runtime manifest passes, as do the ROM-free sanitizer suite (renderer,
+matrix, audio clock, voices and draw ordering), all seven offline packaging
+fixtures, the distribution check and the explicit SM64 publishing refusal.
+The local SD tree contains exactly the selected os30 runtime and normal app,
+metadata, OS, loader and bank. No diagnostic bitstreams or saves are staged.
+
+Retained os30 core:
+b1083c26b99c063684b411af1299e3b820c69f025ce6ee0003f6d7d4ab93a8e4
+Retained OS:
+054abd4b3d2c57d55b4ecec23f2fcaa3703206db3df14ebe7793c22941d34ef7
+Retained loader:
+fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99
+
+The renderer, SDK code, profiles and runtime binaries were not changed.
+No Quake2-specialized core was substituted. Current SM64 metadata selects
+os30 only. Feature-detected fallbacks do not establish os20/os25 compatibility
+or equivalent speed/appearance; those variants require separate qualification.
+The current core is configured at 100 MHz; its prior slow-corner estimates
+are 91.75/90.33 MHz, not 100 MHz closure or measured Pocket FPS.
+
+Prior source/build/render evidence remains in the companion openfpgaCore
+os30-fps25-20261005/phase10 renderer-pgo-delivery-v7 and coupled-v1 directories.
+The successful SD transaction is sd-update-endpoint-v1/complete.json.
+Fresh raw logs are local ignored evidence under .obj/release-readiness-20261014/;
+this report and result.json contain hashes, not ROM data or application bytes.
+License notice follow-up:
+The missing complete musl 1.2.5 COPYRIGHT notice, matching SDK provenance
+README, and SDK Apache LICENSE were restored. NOTICE links to the upstream
+notice. All 223 pre-existing musl files match the SDK byte for byte; library,
+normal application and runtime hashes remain unchanged. See musl-notice.json.
+No additional build was needed for these text-only additions.

@@ -1,0 +1,31 @@
+{
+  "status": "PASS_NOTICE_RESTORED_NO_BINARY_CHANGES",
+  "upstream_version": "1.2.5",
+  "upstream_notice": "/home/alberto/Repos/openfpgaCore/src/firmware/musl/build/musl-1.2.5/COPYRIGHT",
+  "upstream_tarball_sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+  "source": "Exact current openfpgaSDK copies; musl upstream notice independently compared to local 1.2.5 source",
+  "original_musl_headers_and_library_files": 223,
+  "original_musl_files_byte_identical_to_sdk": true,
+  "notice_and_documentation_sha256": {
+    "src/sdk/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "src/sdk/musl/README.txt": "76bac4036ceced96a39f5d353badddc6d987c212eb6203b8c1b75abf162f0724",
+    "src/sdk/musl/COPYRIGHT": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+    "NOTICE": "c75ac272b769dd79531e766533ea0f92ffd89f6e765f36e5dd3c4ca35ad02b4a"
+  },
+  "retained_artifact_sha256": {
+    "runtime/pocket/os30.rbf_r": "b1083c26b99c063684b411af1299e3b820c69f025ce6ee0003f6d7d4ab93a8e4",
+    "runtime/pocket/os.bin": "054abd4b3d2c57d55b4ecec23f2fcaa3703206db3df14ebe7793c22941d34ef7",
+    "runtime/pocket/loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99",
+    ".obj/sm64/app.elf": "fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b"
+  },
+  "checks": [
+    "git diff --check",
+    "make check-dist",
+    "223 musl files byte-for-byte compared",
+    "exact local musl 1.2.5 COPYRIGHT equality"
+  ],
+  "build_rerun": false,
+  "reason_no_rebuild": "Only license/provenance text changed after the passed normal-build and regression gates.",
+  "deployed": false,
+  "committed": false
+}

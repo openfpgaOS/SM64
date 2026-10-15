@@ -1,0 +1,136 @@
+{
+  "status": "PASS_LOCAL_NORMAL_BUILD_AND_SOURCE_RELEASE_CHECKS",
+  "starting_commit": "1929e5e405d4dac33dd6d6b8040c165b44a4e528",
+  "default_flags": {
+    "PROFILE": 0,
+    "PERF_DIAG": 0,
+    "GEOMETRY": 1,
+    "GEOMETRY_REFERENCE": 0
+  },
+  "build": {
+    "command": [
+      "make",
+      "-C",
+      "src/sm64",
+      "-j4"
+    ],
+    "returncode": 0,
+    "seconds": 5.699350167065859,
+    "before_sha256": "fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b",
+    "after_sha256": "fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b"
+  },
+  "checks": [
+    {
+      "name": "distribution",
+      "command": [
+        "make",
+        "check-dist"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "passed": true,
+      "seconds": 0.014255613088607788
+    },
+    {
+      "name": "runtime",
+      "command": [
+        "md5sum",
+        "-c",
+        "MANIFEST"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "passed": true,
+      "seconds": 0.07938759587705135
+    },
+    {
+      "name": "regressions",
+      "command": [
+        "python3",
+        "tools/check_sm64_optimization.py",
+        "--sanitize",
+        "--output",
+        "/home/alberto/Repos/SM64/docs/measurements/release-readiness-20261014/regressions.json"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "passed": true,
+      "seconds": 7.068452165927738
+    },
+    {
+      "name": "package-fixtures",
+      "command": [
+        "python3",
+        "tools/check_release_packaging.py"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "passed": true,
+      "seconds": 0.8988910138141364
+    },
+    {
+      "name": "release-refusal",
+      "command": [
+        "bash",
+        "scripts/release.sh",
+        "sm64"
+      ],
+      "returncode": 1,
+      "expected_returncode": 1,
+      "passed": true,
+      "seconds": 0.0015209740959107876
+    }
+  ],
+  "artifact_sha256": {
+    "Assets/sm64/ThinkElastic.SM64/sm64.json": "43d57258b75328e66a495ad7fa9f7dafa58e903e47032977682562c98f4b5eb4",
+    "Assets/sm64/common/bank.ofsf": "605fc6c6df4c3f7250854744475e9ed0a9c30e80353edab1454695f7ba8584c6",
+    "Assets/sm64/common/os.bin": "054abd4b3d2c57d55b4ecec23f2fcaa3703206db3df14ebe7793c22941d34ef7",
+    "Assets/sm64/common/sm64.elf": "fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b",
+    "Cores/ThinkElastic.SM64/audio.json": "64993a5e54ccec690f8ef50234a4a2e575f09ea69fd996fbd3852af3776b30da",
+    "Cores/ThinkElastic.SM64/core.json": "2cec27304c28ce9ecb2628b89a88b2fa790f35ef5ab132549458140a42e2d309",
+    "Cores/ThinkElastic.SM64/data.json": "5da965a32d5f6227fd15c01a0c1e61eb174e17e197f31ffa6a84e609c95be20c",
+    "Cores/ThinkElastic.SM64/icon.bin": "e835b1abdff89dc8896b1cf9fd53ac402191c0ea15cbe45b54155a024397efa9",
+    "Cores/ThinkElastic.SM64/input.json": "b3d2157dced73cad5285634e92276566cc11111a9d92cc6a36e83ed8deb4e281",
+    "Cores/ThinkElastic.SM64/interact.json": "b6e05b85dab955cea6c70921749bb1f57ba417643b57b8d784623418d775a9ca",
+    "Cores/ThinkElastic.SM64/loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99",
+    "Cores/ThinkElastic.SM64/os30.rbf_r": "b1083c26b99c063684b411af1299e3b820c69f025ce6ee0003f6d7d4ab93a8e4",
+    "Cores/ThinkElastic.SM64/variants.json": "93bedfd28d1160474d79025a1bcaa10cdee8396699851d3ea3d747746a41e3ed",
+    "Cores/ThinkElastic.SM64/video.json": "9b6ad53f1be0cfb7b1d625024f7386bb039b5a19465b462714bcaf935e85a2ed",
+    "Platforms/sm64.json": "f36f3afeba9865dd39e221835ae3b02e6df96d87c7c2aee5ff95423be3f4d9b8"
+  },
+  "profile_sha256": {
+    "src/sm64/pgo/home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/gfx_pc.gcda": "ca5606e96b8c9e42cd7a534e0790d011e7ad2b98ec561b9b1c57496400236743",
+    "src/sm64/pgo/home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/gfx_gpu.gcda": "aa1fb6f70b62567dbfd7933d3f1dcf2f20f22cebd690a72adce42c9bee90d5fe"
+  },
+  "source_changes_sha256": {
+    "DISTRIBUTION.md": "9c532900ccc244779aa3877ebe01b98fcf754bd35aeeacc77d35d282b8f3be1f",
+    "Makefile": "cd99e1366bd20358608500aacea53930e5d4aea58a20f7c83b56b9f5662dfd27",
+    "PERFORMANCE-TEST.txt": "b7a0f82e0fd1c10fb12b07e7ecc22b97dd16f6c146fc6a5d7a5043560f5e564e",
+    "README.md": "9d34c56b99dcbd9a25be25c5744351064a8c0fb769d8c09905a140c672ebcead",
+    "scripts/release.sh": "5c3d3dde0e246a758dff57ed395ef454da054fedd445456ed90041960bb04be7",
+    "src/sm64/Makefile": "5ea996c3fef32c4f9564a219a20c5f7f00cab619c64acae4558dae3a5626b962"
+  },
+  "report_sha256": "8083b7fcf3e22feb5c59ccd1b21bb50cd6ba8088a26d41e571235449b5067b10",
+  "local_evidence_sha256": {
+    ".obj/release-readiness-20261014/evidence/checks.json": "ebf6b62fc5b3bdca810bc130bcdb9278586a9373758154e111b73dd896993419",
+    ".obj/release-readiness-20261014/evidence/distribution.log": "6253563d4fc8f955dc1e81389285a8953b5772217936ef5bebce4c6a7f180784",
+    ".obj/release-readiness-20261014/evidence/normal-build.json": "01a0f073c1265da1f3f3cb2da68a8f6833a8c03382c6e2594157979752a82d4f",
+    ".obj/release-readiness-20261014/evidence/normal-build.log": "0121ebbf67fd5025cd7d1bf2e456f833b1279bfafe086305224a311d98b28ded",
+    ".obj/release-readiness-20261014/evidence/package-fixtures.log": "e76b1aa466dc206421f81692ab5aef065925eece88062fae497ee10cbc6d0336",
+    ".obj/release-readiness-20261014/evidence/regressions.json": "e8d00e120af4ea7cd20a1e1e741f4b3a079311dd7aeed3f61490943ca8526ed7",
+    ".obj/release-readiness-20261014/evidence/regressions.log": "1a5de90c203c99cfe30fba479d4d389d0d95e6669377ca59adec5a8866a042a6",
+    ".obj/release-readiness-20261014/evidence/release-refusal.log": "179bf5123dc4b9d3f01376091e09fd8abc847fbcb5c2790c62978b7096fb3573",
+    ".obj/release-readiness-20261014/evidence/runtime.log": "9b82535bf56cfbd34ccc02c3e23eb42a934f708065afaf425ec5bb0d2df379ae"
+  },
+  "application_source_unchanged": true,
+  "runtime_binaries_unchanged": true,
+  "deployed": false,
+  "committed": false,
+  "pushed": false,
+  "limitations": [
+    "No new FPGA build or game performance measurement.",
+    "Normal build recompiled sources using existing extracted ROM assets.",
+    "Binary redistribution remains disabled; local SD tree is for the owner device.",
+    "Only retained os30 is selected; no os20/os25 qualification."
+  ]
+}
