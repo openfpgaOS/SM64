@@ -1,3 +1,10 @@
+# Pocket release 2026-12-08 (openfpgaOS core 0.9.6, source 2b1934e, SDK 0.9.9):
+# pocket/os.bin, ap_core.sof (os25) and the os20, os25, os30 images. All run the
+# CPU, GPU and SDRAM at 95 MHz and carry the boot code from the same firmware
+# build as os.bin; pair them only with each other. os20: seed 33, setup
+# -0.024 ns (not closed); os25: seed 9, +0.065 ns; os30: seed 7, +0.180 ns.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # openfpgaOS runtime publish manifest — written by 'make sdk'.
 # Consumers (platforms/<t>/image.sh) verify staged artifacts against
 # these md5s; a mismatch means a hand-mixed runtime set, which boots
@@ -5,21 +12,21 @@
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 7ad72ca3b39a9ec241d92999979b1877  ./mister/openfpgaOS.rbf
 a31391dd00da16333bade23b6c337fdf  ./mister/os.bin
-f2b856ca9e8ce56e2b675e775aa012ab  ./pocket/ap_core.sof
+c3d2d419015ee2c47e53651579741115  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-faad7e5e84ea0f864587712dfd16a98f  ./pocket/os20.rbf_r
-ba4bc8bb7bf0c0d409955d4967d377b9  ./pocket/os25.rbf_r
+93b5df4c8c58f9a88127cefd084ba0a9  ./pocket/os.bin
+257f916cbc63086bc86989b5f27b811d  ./pocket/os20.rbf_r
+1673e61c4ba5ade52e8c64d89fdf5a3c  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
 25d246eb89e30554d33b13a593a14c84  ./pocket/os30-base.rbf_r
 a1673b678316a0c916e38a435b205de0  ./pocket/os30-c84.rbf_r
-2ffef5771cd66bb2d0cf44e697346e1b  ./pocket/os30hwmix3.rbf_r
 8558cba71c7bb0c1ac835b9c59046ec1  ./pocket/os30-macxf.rbf_r
 5be9c7fdfc363aa1cb5d9f63b11c0a13  ./pocket/os30-nomac.rbf_r
 e84a493b253fbff5417b403d3a56a1f9  ./pocket/os30-perf.rbf_r
-65ae8880209ee0d6708ff21befb792da  ./pocket/os30.rbf_r
-60b2fd5cf68a6afc91f62db02300fe93  ./pocket/os30.rbf_r.prevdeploy.bak
-600c8a1be4aa12d06c9922b51eb80987  ./pocket/os30.rbf_r.quadratic.bak
 a0811076cb58ea950f39cdecf67332be  ./pocket/os30-vtx.rbf_r
 9526c5b0614b5b393f846253e3a18d4d  ./pocket/os30-w1.rbf_r
 e009b35f82752f2fa556f31366758783  ./pocket/os30-w2.rbf_r
-bd9a5a7ecdada8625f01b691f82e3784  ./pocket/os.bin
+95923193084a0db23fac61b4eb0ca252  ./pocket/os30.rbf_r
+60b2fd5cf68a6afc91f62db02300fe93  ./pocket/os30.rbf_r.prevdeploy.bak
+600c8a1be4aa12d06c9922b51eb80987  ./pocket/os30.rbf_r.quadratic.bak
+2ffef5771cd66bb2d0cf44e697346e1b  ./pocket/os30hwmix3.rbf_r
