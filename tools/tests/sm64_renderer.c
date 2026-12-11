@@ -555,10 +555,122 @@ static void check_flip_fence_wait(void) {
     puts("present: the next frame acquires only after the previous flip fence retires");
 }
 
+
+/* The standard os30 since SDK 0.9.10 has neither mirror addressing nor the
+ * texel*C+D combiner.  Mirrored axes sample a pre-mirrored copy; the HILITE
+ * combiner becomes two passes with the 0x60 fragment state, or per-vertex
+ * colour without it. */
+static void check_os30_standard(void) {
+    /* Mirrored copies select the RDP's texel for every coordinate, on S, T
+     * and both, with the transparent key intact; the complement too. */
+    struct GTex tex = {0};
+    assert(gpu_tex_slot_begin(&tex, 8*4*2));
+    tex.w=8; tex.h=4; tex.wmask=7; tex.hmask=3;
+    uint16_t *px=(uint16_t *)tex.ci8;
+    for (int i=0;i<32;i++) px[i]=(uint16_t)(i*2027+1);
+    px[5]=0; px[6]=0xffff;
+    for (unsigned axes=1; axes<4; axes++) {
+        tex.cms=axes&1; tex.cmt=(axes>>1)&1;
+        assert(gpu_tex_mirror_axes(&tex)==axes);
+        assert(gpu_tex_derived(&tex,GTEX_TEXEL,axes));
+        const struct GTexDerived *d=NULL;
+        for (int i=0;i<GTEX_DERIVED;i++) if (tex.derived[tex.cur][i].key==axes) d=&tex.derived[tex.cur][i];
+        assert(d);
+        const uint16_t *m=(const uint16_t *)d->buf;
+        const int w2=(axes&1)?16:8, h2=(axes&2)?8:4;
+        for (int t=-37;t<37;t++) for (int s=-41;s<41;s++) {
+            int rs=s, rt=t;
+            if ((axes&1) && (rs&8)) rs=~rs;
+            if ((axes&2) && (rt&4)) rt=~rt;
+            rs&=7; rt&=3;
+            assert(m[(t&(h2-1))*w2+(s&(w2-1))]==px[rt*8+rs]);
+            assert(gpu_tex_sample(&tex,s+0.5f,t+0.25f)==px[rt*8+rs]);
+        }
+    }
+    tex.cms=tex.cmt=0;
+    assert(gpu_tex_derived(&tex,GTEX_INVERT,0));
+    for (int i=0;i<GTEX_DERIVED;i++) if (tex.derived[tex.cur][i].key==(GTEX_INVERT<<2)) {
+        const uint16_t *c=(const uint16_t *)tex.derived[tex.cur][i].buf;
+        for (int k=0;k<32;k++)
+            assert(c[k]==(px[k]==0?0:px[k]==0xffff?1:(uint16_t)~px[k]));
+    }
+    /* A new upload invalidates the copies but keeps their storage. */
+    tex.slot_epoch[tex.cur]=0;
+    struct GTexDerived *old=tex.derived[tex.cur];
+    assert(gpu_tex_slot_begin(&tex,64) && gpu_tex_slot_begin(&tex,64));
+    assert(tex.derived[tex.cur]==old);
+    for (int i=0;i<GTEX_DERIVED;i++) assert(old[i].key==0);
+    for (int i=0;i<2;i++) {
+        if (tex.derived[i]) for (int k=0;k<GTEX_DERIVED;k++) free(tex.derived[i][k].buf);
+        free(tex.derived[i]); free(tex.slot[i]); free(tex.alpha_mask[i]);
+    }
+
+    /* The 0x4A mirror bits stay clear: the copy and a doubled mask do it. */
+    unsigned char saved[sizeof(texture)];
+    memcpy(saved,texture,sizeof(texture));
+    for (unsigned i=0;i<sizeof(texture);i+=2) { texture[i]=(unsigned char)(i*37+3); texture[i+1]=(unsigned char)(i*11+1); }
+    const int combine=g_combine, frag=g_frag;
+    g_combine=0;
+    gfx_flush();
+    const uint32_t geometry_mode=rsp.geometry_mode, other_mode_l=rdp.other_mode_l;
+    rsp.geometry_mode|=G_ZBUFFER; rdp.other_mode_l=Z_UPD;
+    gpu_set_zmode_decal(false);
+    struct GTex *t0=&g_tex[0];
+    for (int s=0;s<2;s++) if (t0->derived[s]) for (int i=0;i<GTEX_DERIVED;i++) t0->derived[s][i].key=0;
+    g_cur_tex[0]=t0;
+    gfx_dp_set_combine_mode(color_comb(0,0,0,G_CCMUX_TEXEL0), color_comb(0,0,0,G_ACMUX_SHADE));
+    unsigned d0=draws;
+    triangle(1); gfx_flush();
+    assert(draws>d0);
+    /* HILITERGBA: (PRIM - SHADE) * TEXEL0 + SHADE. */
+    gfx_dp_set_prim_color(250,200,100,255);
+    gfx_dp_set_combine_mode(color_comb(G_CCMUX_PRIMITIVE,G_CCMUX_SHADE,G_CCMUX_TEXEL0,G_CCMUX_SHADE),
+                            color_comb(0,0,0,G_ACMUX_SHADE));
+    g_frag=1; g_frag_valid=0; gpu_frag_set(0);
+    gpu_set_sampler_parameters(0,false,G_TX_MIRROR,G_TX_WRAP);
+    struct GTex *ht=g_cur_tex[0];
+    d0=draws;
+    triangle(3); gfx_flush();
+    assert(draws==d0+2);
+    assert(previous_draw_state.z_mode==OF_GPU_PARAM_Z_TEST_WRITE);
+    assert(!(previous_draw_state.flags&OF_GPU_SPAN_BLEND));
+    assert(last_draw_state.z_mode==OF_GPU_PARAM_Z_TEST_ZI);
+    assert(last_draw_state.flags&OF_GPU_SPAN_BLEND);
+    assert(previous_draw_state.tex_addr!=last_draw_state.tex_addr);
+    assert(!last_draw_state.mirror_s && !previous_draw_state.mirror_s);
+    assert(last_draw_state.tex_w_mask==2*ht->w-1 && last_draw_state.tex_width==2*ht->w);
+    for (int k=0;k<3;k++) assert(last_rgb[k]==rgba_to_565(250,200,100));
+    assert(g_frag_control==0 && g_pass==0);
+    uint16_t shade[3]; memcpy(shade,previous_rgb,sizeof(shade));
+    /* Without the fragment state: one untextured draw whose colour lies
+     * between SHADE and PRIM on every channel. */
+    g_frag=0;
+    d0=draws;
+    triangle(3); gfx_flush();
+    assert(draws==d0+1 && last_draw_state.tex_addr==g_white_addr);
+    const uint16_t prim=rgba_to_565(250,200,100);
+    for (int k=0;k<3;k++) {
+        const uint16_t sh=shade[k];
+        for (int c=0;c<3;c++) {
+            const int shift=c==0?11:c==1?5:0, mask=c==1?63:31;
+            int lo=(sh>>shift)&mask, hi=(prim>>shift)&mask, v=(last_rgb[k]>>shift)&mask;
+            if (lo>hi) { int x=lo; lo=hi; hi=x; }
+            assert(v>=lo-1 && v<=hi+1);
+        }
+    }
+    gpu_set_sampler_parameters(0,false,G_TX_WRAP,G_TX_WRAP);
+    g_combine=combine; g_frag=frag;
+    rsp.geometry_mode=geometry_mode; rdp.other_mode_l=other_mode_l;
+    memcpy(texture,saved,sizeof(texture));
+    gfx_flush();
+    puts("os30 standard: mirrored copies match RDP addressing; HILITE two-pass and per-vertex forms passed");
+}
+
 static void regressions(void) {
     check_clip_reciprocal();
     check_state(); check_material_dispatch(); check_colors(); check_render_fixes(); check_matrices(); check_textures();
     check_flip_fence_wait();
+    check_os30_standard();
     puts("renderer: material transitions, shared colors/LOD, matrix/light changes and cache wrap passed");
 }
 static void bench(void) {

@@ -1,3 +1,9 @@
+# Pocket refresh 2026-12-10 (SDK 0.9.10): pocket/os30.rbf_r is the standard
+# os30 of openfpgaOS 0d04f03 (core 0.9.7): the Half-Life profile at 95 MHz,
+# seed 36, setup +0.007 ns, worst hold +0.098 ns (sha256 97e8560c...). It has
+# no texel*C+D combiner, VI filter, texture mirror or 8-bit span pixels; SM64
+# 1.0.2 renders around them. os.bin, os20, os25 and ap_core.sof are unchanged
+# from the 0.9.9 entry below.
 # Pocket release 2026-12-08 (openfpgaOS core 0.9.6, source 2b1934e, SDK 0.9.9):
 # pocket/os.bin, ap_core.sof (os25) and the os20, os25, os30 images. All run the
 # CPU, GPU and SDRAM at 95 MHz and carry the boot code from the same firmware
@@ -26,7 +32,7 @@ e84a493b253fbff5417b403d3a56a1f9  ./pocket/os30-perf.rbf_r
 a0811076cb58ea950f39cdecf67332be  ./pocket/os30-vtx.rbf_r
 9526c5b0614b5b393f846253e3a18d4d  ./pocket/os30-w1.rbf_r
 e009b35f82752f2fa556f31366758783  ./pocket/os30-w2.rbf_r
-95923193084a0db23fac61b4eb0ca252  ./pocket/os30.rbf_r
+64e14d505fe89e12ab56886fe4bde800  ./pocket/os30.rbf_r
 60b2fd5cf68a6afc91f62db02300fe93  ./pocket/os30.rbf_r.prevdeploy.bak
 600c8a1be4aa12d06c9922b51eb80987  ./pocket/os30.rbf_r.quadratic.bak
 2ffef5771cd66bb2d0cf44e697346e1b  ./pocket/os30hwmix3.rbf_r

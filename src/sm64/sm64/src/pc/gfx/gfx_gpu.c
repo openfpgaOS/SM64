@@ -24,6 +24,16 @@
  *     - shading:     per-vertex luminance -> palookup shade row (0..63)
  *     - untextured:  256x1 identity ramp carries the vertex colour via s
  *
+ * The standard os30 since SDK 0.9.10 (openfpgaOS core 0.9.7, the Half-Life
+ * profile) has no texel*C+D combiner, texture mirroring, VI output filter or
+ * 8-bit span pixels, and adds the 0x60 fragment state.  This backend therefore
+ *   - samples pre-mirrored texture copies for G_TX_MIRROR (gpu_tex_derived),
+ *     never the 0x4A mirror bits, on every truecolor core;
+ *   - draws the HILITE combiner (Goddard's head) as two passes with 0x60
+ *     (additive, depth EQUAL), or as per-vertex colour without 0x60, when
+ *     OF_HW_GPU_COMBINE is absent (gpu_hilite_second_pass);
+ *   - leaves the VI filter's softening out: the image is the frame buffer.
+ *
  * of_gpu.h holds static ring state and MUST be included from exactly one
  * TU — this is that TU.
  */
@@ -194,6 +204,21 @@ static inline uint16_t rgba_to_565(int r, int g, int b) {
  * State
  * ================================================================ */
 
+/* Derived copies of one uploaded texture generation (see gpu_tex_derived):
+ * a pre-mirrored copy (G_TX_MIRROR on a core without mirror addressing), the
+ * complementary alpha mask of a mirrored texture, and the per-channel
+ * complement for the first HILITE pass.  key 0 = empty entry.  The table is
+ * allocated on first use and has room for every key: 3 transforms x 4 mirror
+ * combinations, less the two the plain texture and alpha_mask cover. */
+#define GTEX_DERIVED 10
+enum { GTEX_TEXEL = 0, GTEX_MASK = 1, GTEX_INVERT = 2 };
+struct GTexDerived {
+    uint8_t  *buf;          /* SDRAM copy (uncached writes), NULL until built */
+    uint32_t  cap;
+    uint32_t  fast_addr, fast_cap;
+    uint8_t   key;          /* (transform << 2) | mirrored axes (bit0 S, bit1 T) */
+};
+
 struct GTex {
     uint8_t  *ci8;          /* current pixel buffer = slot[cur]; NULL until first upload */
     uint8_t  *slot[2];      /* double-buffered store: a re-upload lands in the OTHER slot */
@@ -208,6 +233,7 @@ struct GTex {
     /* Keep the original hot fields at their established offsets. */
     uint32_t  fast_addr[2], fast_capacity[2];
     uint32_t  fast_mask_addr[2], fast_mask_capacity[2];
+    struct GTexDerived *derived[2];  /* per slot, like alpha_mask; NULL until needed */
 };
 
 struct ShaderProgram {
@@ -261,8 +287,22 @@ static uint32_t prof_flip_ticks, prof_acq_ticks, prof_flip_t0, prof_acq_t0;
 static int           g_has_gpu;
 static int           g_truecolor;       /* RGB565 direct-color path (OF_HW_GPU_VCOLOR) */
 static int           g_combine;         /* full texel*C+D combiner (OF_HW_GPU_COMBINE);
-                                         * 0 on the lean os30 (EXCLUDE_COMBINE) -> HILITE
-                                         * surfaces fall back to plain texel*shade */
+                                         * 0 on the standard os30 since SDK 0.9.10 ->
+                                         * HILITE surfaces use the two-pass emulation
+                                         * (g_frag) or per-vertex colour (below) */
+/* Fragment state command 0x60 (GPU_STATUS bit 12, the os30 Half-Life profile):
+ * selectable depth function and extended blends (additive, multiply, alpha).
+ * SM64 uses it for the HILITE combiner's second, additive pass. */
+static int           g_frag;
+static uint32_t      g_frag_control;    /* last 0x60 control word on the wire */
+static int           g_frag_valid;
+#define FRAG_ENABLE      0x80u          /* extended fragment path on */
+#define FRAG_BLEND_ADD   2u             /* dst + src, saturating */
+#define FRAG_DEPTH_EQUAL (2u << 3)      /* stored == incoming */
+/* HILITE emulation pass for emit_tri_state: 0 = ordinary draw, 1 = first pass
+ * (complemented texel x B, opaque, writes depth), 2 = second pass (texel x A
+ * added to the frame, depth EQUAL, no depth write). */
+static int           g_pass;
 /* Compile-time kill switch for the 0x56/0x54 vertex-cache fast path: build with
  * -DGFX_GPU_VTX_CACHE=0 to force the legacy per-triangle 0x4E stream even on a
  * bitstream that advertises OF_HW_GPU_CLIP_LOAD (byte-identical old behavior). */
@@ -322,7 +362,7 @@ static int g_z_test, g_z_write;
 static of_gpu_tri_state_t g_st_cache;
 static int g_st_cache_valid;
 static int g_tri_state_dirty = 1;
-static int g_st_textured, g_st_cd, g_st_subpix, g_st_alpha_mask;
+static int g_st_textured, g_st_cd, g_st_subpix, g_st_alpha_mask, g_st_pass;
 static int g_alpha_mask;
 static uint8_t g_st_alpha;
 
@@ -482,6 +522,25 @@ static __attribute__((cold, noinline)) void gpu_fast_tex_init(const struct of_ca
 #endif
 }
 
+/* 0x60 fragment state, deduplicated against the last word sent.  Only the
+ * HILITE second pass enables it; everything else runs with it off, which is
+ * the core's ordinary path (depth GEQUAL, constant-alpha blend). */
+static void gpu_frag_set(uint32_t control) {
+    if (!g_frag || (g_frag_valid && g_frag_control == control)) return;
+#ifndef OF_PC
+    _gpu_stream_reserve_words(4u);
+    uint32_t *w = _gpu_ring_claim();
+    w[0] = 0x60000003u;      /* HLP_FRAGMENT_STATE, 3 payload words */
+    w[1] = control;          /* [2:0] blend, [5:3] depth fn, [7] enable, [15:8] alpha */
+    w[2] = 0;                /* fog colour (fog unused) */
+    w[3] = 0;
+    _gpu_ring_commit(4u);
+    g_vc_words += 4;
+#endif
+    g_frag_control = control;
+    g_frag_valid = 1;
+}
+
 static uint32_t gpu_tex_active_address(const struct GTex *t, int alpha_mask) {
     if (g_fast_tex_active)
         return alpha_mask ? t->fast_mask_addr[t->cur] : t->fast_addr[t->cur];
@@ -616,6 +675,17 @@ void gfx_gpu_boot(void) {
                 g_truecolor = 0;        /* RGB565 unavailable → palettized */
             }
         }
+
+#ifndef OF_PC
+        /* GPU_STATUS uses the base address installed by of_gpu_init(). */
+        g_frag = g_truecolor && (GPU_STATUS & (1u << 12)) != 0;
+        g_frag_valid = 0;
+        /* A previous application may have left the extended path enabled
+         * (depth function, alpha plane, offset); start from the plain one. */
+        gpu_frag_set(0);
+        printf("[SM64] fragment state=%d (HILITE %s)\n", g_frag,
+               g_combine ? "combiner" : g_frag ? "two-pass" : "per-vertex");
+#endif
 
         if (!g_truecolor) {
             build_colormap();
@@ -811,6 +881,11 @@ static int gpu_tex_slot_begin(struct GTex *t, uint32_t bytes) {
     }
     free(t->alpha_mask[slotc]);
     t->alpha_mask[slotc] = NULL;
+    /* Derived copies describe the previous contents. Their storage is reused
+     * by the next build: the epoch check above proved the GPU is done with it. */
+    if (t->derived[slotc])
+        for (unsigned i = 0; i < GTEX_DERIVED; i++)
+            t->derived[slotc][i].key = 0;
     t->cur = slotc;
     t->ci8 = t->slot[slotc];
     return 1;
@@ -842,6 +917,120 @@ static int gpu_tex_alpha_mask(struct GTex *t) {
                         &t->fast_mask_capacity[t->cur], p, n * 2u);
     gpu_tex_publish();
     return 1;
+}
+
+/* Axes the RDP mirrors for this texture (bit 0 = S, bit 1 = T).  Mirroring
+ * needs a power-of-two period; SM64's mirrored tiles all are. */
+static inline unsigned gpu_tex_mirror_axes(const struct GTex *t) {
+    unsigned m = 0;
+    if ((t->cms & 0x1) && t->w > 1 && t->wmask != 0xFFFF) m |= 1u;
+    if ((t->cmt & 0x1) && t->h > 1 && t->hmask != 0xFFFF) m |= 2u;
+    return m;
+}
+
+static inline uint32_t gtex_transform(uint32_t c, unsigned transform) {
+    if (transform == GTEX_MASK) return c == 0 ? 0xFFFFu : 0u;
+    if (transform == GTEX_INVERT) {
+        /* Per-channel complement.  The transparent key stays transparent;
+         * an opaque texel that complements to the key is nudged off it. */
+        if (c == 0) return 0;
+        c = ~c & 0xFFFFu;
+        return c ? c : 1u;
+    }
+    return c;
+}
+
+/* G_TX_MIRROR without mirror addressing, and texel transforms.
+ *
+ * The standard os30 since SDK 0.9.10 (the Half-Life profile, GC_NO_MIRROR)
+ * ignores the 0x4A mirror bits, and no capability bit tells a core with them
+ * from one without, so SM64 never relies on them: a mirrored axis of
+ * power-of-two size N is sampled from a 2N copy whose second half is
+ * reflected, with the ordinary 2N-1 wrap mask.  The RDP mirrors with
+ * `if (s & N) s = ~s & (N-1)`, i.e. texel 2N-1-s for s in [N, 2N), so every
+ * texel coordinate selects the same texel as the RDP.  The same builder
+ * produces the HILITE first pass's complemented texels and the mirrored form
+ * of the complementary alpha mask.
+ *
+ * Built once per uploaded texture generation and key, stored per slot like
+ * alpha_mask, so the slot/epoch rules that protect the texture protect its
+ * copies too.  Returns the GPU address, or 0 when it cannot be built (the
+ * caller then samples the plain texture). */
+static uint32_t gpu_tex_derived(struct GTex *t, unsigned transform, unsigned mirror) {
+    if (!t || !t->ci8 || g_fb_bpp != 2) return 0;
+    const uint8_t key = (uint8_t)((transform << 2) | mirror);
+    if (key == 0) return 0;
+    if (!t->derived[t->cur]) {
+        t->derived[t->cur] = calloc(GTEX_DERIVED, sizeof(struct GTexDerived));
+        if (!t->derived[t->cur]) return 0;
+    }
+    struct GTexDerived *d = t->derived[t->cur];
+    struct GTexDerived *e = NULL;
+    for (unsigned i = 0; i < GTEX_DERIVED; i++) {
+        if (d[i].key == key)
+            return g_fast_tex_active ? d[i].fast_addr : (uint32_t)(uintptr_t)d[i].buf;
+        if (!e && d[i].key == 0) e = &d[i];
+    }
+    if (!e) return 0;
+    const uint32_t w = t->w, h = t->h;
+    const uint32_t w2 = (mirror & 1u) ? w * 2u : w;
+    const uint32_t h2 = (mirror & 2u) ? h * 2u : h;
+    const uint32_t bytes = w2 * h2 * 2u;
+    if (!e->buf || e->cap < bytes) {
+        uint8_t *p = gpu_tex_alloc(bytes);
+        if (!p) return 0;
+        free(e->buf);
+        e->buf = p;
+        e->cap = (bytes + 63u) & ~63u;
+    }
+    /* Same coherency rule as the uploads: the texels were written through
+     * the uncached alias, so read and write them there. */
+    const volatile uint16_t *src = of_uncached(t->ci8);
+    volatile uint16_t *dst16 = of_uncached(e->buf);
+    volatile uint32_t *dst32 = (volatile uint32_t *)dst16;
+    for (uint32_t y = 0; y < h2; y++) {
+        const uint32_t sy = y < h ? y : 2u * h - 1u - y;
+        const volatile uint16_t *row = src + sy * w;
+        const uint32_t base = y * w2;
+        uint32_t x = 0;
+        if (!(base & 1u)) {
+            for (; x + 1 < w2; x += 2) {
+                const uint32_t sx0 = x < w ? x : 2u * w - 1u - x;
+                const uint32_t sx1 = x + 1 < w ? x + 1 : 2u * w - 2u - x;
+                dst32[(base + x) >> 1] = gtex_transform(row[sx0], transform)
+                                       | (gtex_transform(row[sx1], transform) << 16);
+            }
+        }
+        for (; x < w2; x++) {
+            const uint32_t sx = x < w ? x : 2u * w - 1u - x;
+            dst16[base + x] = (uint16_t)gtex_transform(row[sx], transform);
+        }
+    }
+    gpu_fast_tex_upload(&e->fast_addr, &e->fast_cap, e->buf, bytes);
+    gpu_tex_publish();
+    e->key = key;
+    return g_fast_tex_active ? e->fast_addr : (uint32_t)(uintptr_t)e->buf;
+}
+
+/* One texel of the uploaded texture at raw texel coordinates (u, v), with the
+ * tile's wrap/mirror/clamp addressing: the CPU side of the per-vertex HILITE
+ * fallback.  RGB565; 0 is the transparent key. */
+static uint32_t gpu_tex_sample(const struct GTex *t, float u, float v) {
+    int32_t s = (int32_t)floorf(u), q = (int32_t)floorf(v);
+    const int32_t w = t->w, h = t->h;
+    if (t->wmask != 0xFFFF && !((t->cms & 0x2) && !(t->cms & 0x1))) {
+        if ((t->cms & 0x1) && (s & w)) s = ~s;
+        s &= w - 1;
+    } else {
+        s = s < 0 ? 0 : s >= w ? w - 1 : s;
+    }
+    if (t->hmask != 0xFFFF && !((t->cmt & 0x2) && !(t->cmt & 0x1))) {
+        if ((t->cmt & 0x1) && (q & h)) q = ~q;
+        q &= h - 1;
+    } else {
+        q = q < 0 ? 0 : q >= h ? h - 1 : q;
+    }
+    return ((const volatile uint16_t *)of_uncached(t->ci8))[q * w + s];
 }
 
 /* Publish the freshly written slot: dims, wrap masks, GPU-visible address.
@@ -1142,13 +1331,14 @@ static void emit_tri_state(int textured) {
     if (g_st_cache_valid && !g_tri_state_dirty &&
         g_st_textured == textured && g_st_cd == g_cd_active &&
         g_st_subpix == g_subpix_tri && g_st_alpha == g_surf_alpha &&
-        g_st_alpha_mask == g_alpha_mask)
+        g_st_alpha_mask == g_alpha_mask && g_st_pass == g_pass)
         return;
     g_st_textured = textured;
     g_st_cd = g_cd_active;
     g_st_subpix = g_subpix_tri;
     g_st_alpha_mask = g_alpha_mask;
     g_st_alpha = g_surf_alpha;
+    g_st_pass = g_pass;
     g_tri_state_dirty = 0;
     struct GTex *t = textured ? g_cur_tex[0] : NULL;
     of_gpu_tri_state_t st;
@@ -1172,12 +1362,28 @@ static void emit_tri_state(int textured) {
      * means transparent and nothing else, whereas RGB332 has no reserved key
      * (rgb332(black) == 0) and widening the discard there would punch holes. */
     if (g_truecolor && g_alpha_cvg) skip_zero = 1;
+    unsigned mirror = 0;
     if (g_truecolor) {
         if (textured && t && t->ci8) {
-            st.tex_addr  = gpu_tex_active_address(t, g_alpha_mask);
-            st.tex_width = t->w;
-            st.tex_w_mask = t->wmask;
-            st.tex_h_mask = t->hmask;
+            /* Mirrored axes and the HILITE first pass sample a derived copy
+             * (gpu_tex_derived); everything else the texture as uploaded. */
+            const unsigned transform = g_alpha_mask ? GTEX_MASK
+                                     : g_pass == 1 ? GTEX_INVERT : GTEX_TEXEL;
+            const unsigned want = gpu_tex_mirror_axes(t);
+            const uint32_t derived = (want || transform == GTEX_INVERT)
+                                   ? gpu_tex_derived(t, transform, want) : 0;
+            if (derived) {
+                mirror = want;
+                st.tex_addr  = derived;
+                st.tex_width = (uint16_t)(t->w << (mirror & 1u));
+                st.tex_w_mask = (mirror & 1u) ? (uint16_t)(2u * t->w - 1u) : t->wmask;
+                st.tex_h_mask = (mirror & 2u) ? (uint16_t)(2u * t->h - 1u) : t->hmask;
+            } else {
+                st.tex_addr  = gpu_tex_active_address(t, g_alpha_mask);
+                st.tex_width = t->w;
+                st.tex_w_mask = t->wmask;
+                st.tex_h_mask = t->hmask;
+            }
         } else {
             st.tex_addr  = g_white_addr;   /* 1x1 white RGB565 */
             st.tex_width = 1;
@@ -1228,13 +1434,18 @@ static void emit_tri_state(int textured) {
             st.tex_h_mask = 0xFFFF;
             st.clamp_max[1] = (uint32_t)(t->h - 1) << 16;
         }
-        /* G_TX_MIRROR (bit 0 of the N64 wrap mode): the GPU reflects the texel
-         * index every W texels instead of wrapping — needed for the symmetric
+        /* G_TX_MIRROR (bit 0 of the N64 wrap mode) reflects the texel index
+         * every W texels instead of wrapping — needed for the symmetric
          * star/circle stage transitions and Mario's shadow (quarter texture
-         * mirrored to a full shape).  Mirror axes are power-of-two, so they
-         * never collide with the non-pow2 clamp above. */
-        if (t->cms & 0x1) st.mirror_s = 1;
-        if (t->cmt & 0x1) st.mirror_t = 1;
+         * mirrored to a full shape).  The 0x4A mirror bits are NOT used: the
+         * standard os30 ignores them, so mirrored axes were resolved above by
+         * sampling a pre-mirrored copy with a doubled wrap mask.  The
+         * palettized path has no copies and keeps the hardware bits. */
+        if (!g_truecolor) {
+            if (t->cms & 0x1) st.mirror_s = 1;
+            if (t->cmt & 0x1) st.mirror_t = 1;
+        }
+        (void)mirror;
     }
 
     /* Src-over alpha blend (truecolor): translucent surfaces (water, lava,
@@ -1266,6 +1477,14 @@ static void emit_tri_state(int textured) {
     st.subpix_y = (uint8_t)g_subpix_tri;
 
     st.z_mode = (uint8_t)gpu_z_mode();
+    /* HILITE second pass: add onto the first pass's pixels only (depth EQUAL
+     * from the 0x60 state, no depth write).  The blend flag routes the pixel
+     * through the blender, where 0x60 selects the additive mode. */
+    if (g_pass == 2) {
+        st.flags |= OF_GPU_SPAN_BLEND;
+        st.const_alpha = 255;
+        st.z_mode = OF_GPU_PARAM_Z_TEST_ZI;
+    }
     if (st.z_mode != OF_GPU_PARAM_Z_NONE) {
         st.z_base = (uint32_t)(uintptr_t)g_zbuf;
         st.z_major_step = SCR_W * ZBUF_ELEM;
@@ -1775,7 +1994,8 @@ static inline uint32_t gpu_clip_reciprocal(uint32_t den) {
     return q + ((den & (den - 1u)) == 0u);
 }
 
-static void gpu_project_clip(float cx, float cy, float cw, int16_t *x, int16_t *y) {
+/* Hot in both triangle loops; the PGO build inlined it, plain -O3 does not. */
+static inline __attribute__((always_inline)) void gpu_project_clip(float cx, float cy, float cw, int16_t *x, int16_t *y) {
     int32_t xq = (int32_t)lrintf(cx * (65536.0f * VC_W_PRESCALE));
     int32_t yq = (int32_t)lrintf(cy * (65536.0f * VC_W_PRESCALE));
     int32_t wq = (int32_t)lrintf(cw * (65536.0f * VC_W_PRESCALE));
@@ -1859,6 +2079,101 @@ void gfx_gpu_draw_direct_records(const struct gfx_vc_vtx *vertices,
     of_gpu_kick();
 }
 
+/* ----------------------------------------------------------------------------
+ * HILITE without the texel*C+D combiner.
+ *
+ * The standard os30 since SDK 0.9.10 has no combiner (OF_HW_GPU_COMBINE clear).
+ * SM64's only combiner of the (A-B)*TEXEL0+D class is G_CC_HILITERGBA on
+ * Goddard's title-screen head: PRIM, SHADE, TEXEL0, SHADE, i.e.
+ * lerp(SHADE, PRIM, shine texel) per channel.  Plain texel*SHADE, the old
+ * fallback, paints the head black wherever the shine texture is dark.
+ *
+ * With the fragment state (g_frag) the lerp form D == B is drawn exactly as
+ *   pass 1: (1 - T) * B   complemented texture copy, opaque, writes depth
+ *   pass 2: T * A         added to pass 1's pixels (blend ADD, depth EQUAL)
+ * Both passes use identical vertex words, so pass 2's depth equals pass 1's
+ * on every pixel pass 1 kept.  Pass 1 runs inline with the batch; pass 2 runs
+ * after it from the saved words, with two 0x60 toggles per batch.
+ *
+ * Otherwise (no 0x60, or a translucent/decal/unbuffered surface) each vertex
+ * evaluates clamp((A-B)*T + D) with T sampled at its texel coordinate, and
+ * the triangle is drawn untextured with Gouraud colour: highlights become
+ * per-vertex, the base colour stays exact.
+ * ---------------------------------------------------------------------------- */
+enum { HL_NONE = 0, HL_TWO_PASS, HL_VERTEX };
+
+/* Pass 2 replays pass 1's 0x4E payload with only the colour words changed,
+ * so it is kept as the ready payload (17 words, of_gpu_draw_vert_tri_rgb's
+ * layout) and copied into the ring in reserved runs. */
+#define HL_TRI_WORDS 17u
+#define HL_RUN_TRIS  32u
+static uint32_t g_hl_words[GFX_VC_MAX_BUFFERED][HL_TRI_WORDS];
+static unsigned g_hl_count;
+
+static void gpu_hilite_save(const int16_t x[3], const int16_t y[3],
+                            const int32_t s[3], const int32_t t[3],
+                            const int32_t zi[3], const uint16_t rgb[3],
+                            const int32_t depth[3]) {
+    uint32_t *w = g_hl_words[g_hl_count++];
+    for (int k = 0; k < 3; k++) {
+        w[k]      = ((uint32_t)(uint16_t)y[k] << 16) | (uint16_t)x[k];
+        w[3 + k]  = (uint32_t)s[k];
+        w[6 + k]  = (uint32_t)t[k];
+        w[9 + k]  = (uint32_t)zi[k];
+        w[14 + k] = (uint32_t)depth[k];
+    }
+    w[12] = ((uint32_t)rgb[1] << 16) | rgb[0];
+    w[13] = rgb[2];
+}
+
+static void gpu_hilite_second_pass(void) {
+    if (!g_hl_count) return;
+    /* Opaque surfaces only (z-write on), so the surface alpha plays no part:
+     * one state for the whole pass. */
+    g_pass = 2;
+    emit_tri_state(1);
+    gpu_frag_set(FRAG_ENABLE | FRAG_BLEND_ADD | FRAG_DEPTH_EQUAL | (255u << 8));
+#ifndef OF_PC
+    for (unsigned i = 0; i < g_hl_count; i += HL_RUN_TRIS) {
+        const unsigned n = g_hl_count - i < HL_RUN_TRIS ? g_hl_count - i : HL_RUN_TRIS;
+        _gpu_stream_reserve_words(n * (HL_TRI_WORDS + 1u));
+        uint32_t *w = _gpu_ring_claim();
+        for (unsigned j = 0; j < n; j++) {
+            const uint32_t *src = g_hl_words[i + j];
+            *w++ = ((uint32_t)GPU_CMD_DRAW_VERT_TRI_RGB << 24) | HL_TRI_WORDS;
+            for (unsigned k = 0; k < HL_TRI_WORDS; k++) *w++ = src[k];
+        }
+        _gpu_ring_commit(n * (HL_TRI_WORDS + 1u));
+    }
+#else
+    /* Host builds: the same triangles through the API call. */
+    for (unsigned i = 0; i < g_hl_count; i++) {
+        const uint32_t *w = g_hl_words[i];
+        int16_t x[3], y[3];
+        int32_t s[3], t[3], zi[3], depth[3];
+        for (int k = 0; k < 3; k++) {
+            x[k] = (int16_t)w[k]; y[k] = (int16_t)(w[k] >> 16);
+            s[k] = (int32_t)w[3 + k]; t[k] = (int32_t)w[6 + k];
+            zi[k] = (int32_t)w[9 + k]; depth[k] = (int32_t)w[14 + k];
+        }
+        const uint16_t rgb[3] = {(uint16_t)w[12], (uint16_t)(w[12] >> 16), (uint16_t)w[13]};
+        of_gpu_draw_vert_tri_rgb(x, y, s, t, zi, rgb, 0u, depth, NULL);
+    }
+#endif
+    g_vc_words += g_hl_count * (HL_TRI_WORDS + 1u);
+    g_vc_tris_legacy += g_hl_count;
+    gpu_frag_set(0);
+    g_hl_count = 0;
+    g_pass = 1;
+}
+
+/* 0..1 per RGB565 channel of a sampled texel. */
+static inline void gpu_texel_unit(uint32_t c, float out[3]) {
+    out[0] = (float)(c >> 11) * (1.0f / 31.0f);
+    out[1] = (float)((c >> 5) & 63u) * (1.0f / 63.0f);
+    out[2] = (float)(c & 31u) * (1.0f / 31.0f);
+}
+
 extern bool gfx_gpu_direct_batch;
 static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
                                size_t buf_vbo_num_tris) {
@@ -1912,6 +2227,19 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
                 ? classify_combine_cd(&sh->cc, &cd_a, &cd_b, &cd_d) : 0;
     if (g_truecolor && textured && !cd_on) g_cd_fallbacks++;
     g_cd_active = cd_on;
+    /* No combiner: emulate the HILITE class (see gpu_hilite_second_pass). */
+    int hl = HL_NONE;
+    if (!cd_on && g_truecolor && textured &&
+        classify_combine_cd(&sh->cc, &cd_a, &cd_b, &cd_d)) {
+        hl = HL_VERTEX;
+        if (g_frag && cd_d == cd_b && g_z_test && g_z_write && !g_decal &&
+            gpu_tex_derived(g_cur_tex[0], GTEX_INVERT, gpu_tex_mirror_axes(g_cur_tex[0])))
+            hl = HL_TWO_PASS;
+    }
+    /* The per-vertex form draws untextured: the texel is folded into colour. */
+    const int tex_draw = textured && hl != HL_VERTEX;
+    g_pass = hl == HL_TWO_PASS;
+    g_hl_count = 0;
     g_subpix_tri = g_truecolor;   /* 3D vert-tri: Q12.4 subpixel Y (truecolor only) */
     /* (No g_vc_state_dirty here: 0x4A emission coherence is owned by the
      * shared g_st_cache memo since the round-4 restructure, and a legacy
@@ -1934,6 +2262,7 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
         uint16_t rgb[3];
         uint16_t shade_rgb[3];
         uint16_t rgb_d[3];      /* combine: per-vertex additive D (RGB565) */
+        uint16_t hl_rgb[3];     /* HILITE second pass: per-vertex A (RGB565) */
         int32_t depth[3];
 
         /* A batch can contain several material alpha values without a
@@ -1946,7 +2275,9 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
             if (a < 0) a = 0; else if (a > 255) a = 255;
             g_surf_alpha = (uint8_t)a;
         }
-        emit_tri_state(textured);
+        if (hl == HL_TWO_PASS && g_hl_count == GFX_VC_MAX_BUFFERED)
+            gpu_hilite_second_pass();
+        emit_tri_state(tex_draw);
 
         /* Consume the original coordinates saved before flattening. */
         const struct gfx_vc_true_xyw *tv = NULL;
@@ -1971,7 +2302,7 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
          * overflow it; that (precision-insensitive) ramp path keeps the fixed
          * ZI_SCALE.  Truecolor-untextured sends s=t=0 (no texcoord to sharpen). */
         float zscale = (float)ZI_SCALE;
-        if (textured) {
+        if (tex_draw) {
             float m = 0.0f;
             for (int k = 0; k < 3; k++) {
                 const float *f = buf_vbo + (tri * 3 + k) * stride;
@@ -2043,7 +2374,7 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
                 cb = f[coff + csel + 2];
             }
 
-            if (textured) {
+            if (tex_draw) {
                 s[k] = (int32_t)lrintf(f[4] * tw_q);       /* raw texel s, Q16.16 */
                 t[k] = (int32_t)lrintf(f[5] * th_q);
             } else if (g_truecolor) {
@@ -2069,6 +2400,27 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
                     rgb_d[k] = ((uint16_t)enc_D5(vd[0]) << 11)
                              | ((uint16_t)enc_D6(vd[1]) << 5)
                              |  (uint16_t)enc_D5(vd[2]);
+                } else if (hl == HL_TWO_PASS) {
+                    /* Pass 1 modulates the complemented texel by B, pass 2
+                     * the texel by A: (1-T)*B + T*A = (A-B)*T + B. */
+                    /* Colour inputs are raw 0..255 floats (GFX_DONT_SCALE_COLORS). */
+                    const float *pa = f + coff + cd_a * istride;
+                    const float *pb = f + coff + cd_b * istride;
+                    rgb[k]    = rgba_to_565((int)pb[0], (int)pb[1], (int)pb[2]);
+                    hl_rgb[k] = rgba_to_565((int)pa[0], (int)pa[1], (int)pa[2]);
+                    rgb_d[k] = 0;
+                } else if (hl == HL_VERTEX) {
+                    /* clamp((A-B)*T + D) with this vertex's texel. */
+                    float va[3], vb[3], vd[3], tx[3];
+                    cc_val_rgb(f, coff, istride, cd_a, va);
+                    cc_val_rgb(f, coff, istride, cd_b, vb);
+                    cc_val_rgb(f, coff, istride, cd_d, vd);
+                    gpu_texel_unit(gpu_tex_sample(g_cur_tex[0], f[4], f[5]), tx);
+                    int c[3];
+                    for (int j = 0; j < 3; j++)
+                        c[j] = (int)lrintf(((va[j] - vb[j]) * tx[j] + vd[j]) * 255.0f);
+                    rgb[k] = rgba_to_565(c[0], c[1], c[2]);
+                    rgb_d[k] = 0;
                 } else {
                     rgb[k]   = (rgb_has_input && !blend_texel_alpha)
                              ? rgba_to_565((int)cr, (int)cg, (int)cb) : 0xFFFF;
@@ -2123,12 +2475,17 @@ static void gpu_draw_triangles(float buf_vbo[], size_t buf_vbo_len,
             of_gpu_draw_vert_tri_rgb(x, y, s, t, zi, rgb, gpu_q29_word(zi), depth,
                                      cd_on ? rgb_d : NULL);
             g_vc_words += cd_on ? 20u : 18u;
+            if (hl == HL_TWO_PASS)
+                gpu_hilite_save(x, y, s, t, zi, hl_rgb, depth);
         } else {
             of_gpu_draw_vert_tri(x, y, s, t, zi, light);
             g_vc_words += 15u;
         }
     }
     g_vc_tris_legacy += (uint32_t)buf_vbo_num_tris;
+    if (hl == HL_TWO_PASS)
+        gpu_hilite_second_pass();
+    g_pass = 0;
     /* Publish this batch so the GPU rasterizes it while the CPU builds the next. */
     of_gpu_kick();
 }

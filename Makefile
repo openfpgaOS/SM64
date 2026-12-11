@@ -91,9 +91,13 @@ C_RESET :=
 endif
 
 # ── Display name (detected custom core or <core> placeholder) ───────
-# Truncate to 10 chars with ... if too long, to keep help aligned
+# Truncate to 10 chars with ... if too long, to keep help aligned.
+# Kept POSIX + GNU Make 3.81 safe (the make Apple ships): no `#` (3.81
+# treats it as a comment even inside $(shell ...), eating the closing
+# paren), no `)` in the shell body (make matches parens), and no bashism
+# like $${n:0:7} (the $(shell) runs under /bin/sh).
 ifneq ($(APP_NAME),)
-A := $(shell n="$(APP_NAME)"; [ $${#n} -gt 10 ] && echo "$${n:0:7}..." || echo "$$n")
+A := $(shell n="$(APP_NAME)"; if [ `printf %s "$$n" | wc -c` -gt 10 ]; then printf %s "`printf %s "$$n" | cut -c1-7`..."; else printf %s "$$n"; fi)
 else
 A := <core>
 endif
@@ -333,7 +337,7 @@ release:
 
 # ── Push SDK to another SDK checkout ────────────────────────────────
 # Mirrors source + os.bin + bank.ofsf into another SDK at $(DEST).
-# Leaves the FPGA core (os25/os30.rbf_r, ap_core.sof, loader.bin)
+# Leaves the FPGA core (os20/os25.rbf_r, ap_core.sof, loader.bin)
 # untouched so the destination keeps its own core build.  Existing
 # files in DEST that aren't in this tree are left alone — no --delete.
 push:
@@ -368,7 +372,7 @@ push:
 	@cp -f runtime/pocket/os.bin "$(DEST)/runtime/pocket/os.bin"
 	@# loader.bin is the target-generic chip32 variant selector (NOT a
 	@# per-core bitstream), so it must propagate — otherwise game repos keep a
-	@# stale loader that ignores VARIANT=os30 and always boots os25.
+	@# stale loader.
 	@cp -f runtime/pocket/loader.bin "$(DEST)/runtime/pocket/loader.bin"
 	@cp -f runtime/bank.ofsf     "$(DEST)/runtime/bank.ofsf"
 	@printf "  skipped: runtime/pocket/{*.rbf_r, ap_core.sof}\n"

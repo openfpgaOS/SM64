@@ -233,12 +233,16 @@ $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ): Makefile
 # GCC hashes its auxiliary filename into static-function profile IDs. Preserve
 # this original identity only as an opaque lookup key below the local pgo tree;
 # -MF keeps dependency outputs local. No file at the key's absolute path is used.
+# Only gfx_pc.c has a current profile: gfx_gpu.c changed for the SDK 0.9.10
+# os30 image (and inlines of_gpu.h, which that SDK changed), so its frozen
+# profile no longer matches and it builds unprofiled until retrained.
 ifeq ($(PROFILE)$(PERF_DIAG)$(GEOMETRY)$(GEOMETRY_REFERENCE),0010)
 SM64_RENDERER_PGO_DIR := $(CURDIR)/pgo
 SM64_RENDERER_PGO_KEY := /home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/
-SM64_RENDERER_PGO_OBJS := $(foreach name,gfx_pc gfx_gpu,$(call sdk_app_object,$(SRC)/pc/gfx/$(name).c))
+SM64_RENDERER_PGO_NAMES := gfx_pc
+SM64_RENDERER_PGO_OBJS := $(foreach name,$(SM64_RENDERER_PGO_NAMES),$(call sdk_app_object,$(SRC)/pc/gfx/$(name).c))
 $(SM64_RENDERER_PGO_OBJS): CFLAGS += -fprofile-use=$(SM64_RENDERER_PGO_DIR) -dumpdir $(SM64_RENDERER_PGO_KEY) -MF $(@:.o=.d) -fprofile-partial-training -Werror=coverage-mismatch -Werror=missing-profile -fdump-ipa-profile-details=$(@:.o=.profile.txt)
-$(SM64_RENDERER_PGO_OBJS): $(foreach name,gfx_pc gfx_gpu,$(SM64_RENDERER_PGO_DIR)$(SM64_RENDERER_PGO_KEY)$(name).gcda)
+$(SM64_RENDERER_PGO_OBJS): $(foreach name,$(SM64_RENDERER_PGO_NAMES),$(SM64_RENDERER_PGO_DIR)$(SM64_RENDERER_PGO_KEY)$(name).gcda)
 endif
 
 # Goddard's float sine/cosine kernel needs strict IEEE evaluation: its

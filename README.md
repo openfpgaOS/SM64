@@ -32,8 +32,9 @@ make -C src/sm64 -j4
 
 The default is the normal configuration:
 `PROFILE=0 PERF_DIAG=0 GEOMETRY=1 GEOMETRY_REFERENCE=0`.
-It uses the tracked renderer profiles and has no performance panel or UART
-profiler. The build produces `.obj/sm64/app.elf` and assembles a local SD tree
+It uses the tracked renderer profile for `gfx_pc.c` (see
+[src/sm64/pgo/README.txt](src/sm64/pgo/README.txt)) and has no performance
+panel or UART profiler. The build produces `.obj/sm64/app.elf` and assembles a local SD tree
 at `build/pocket/sm64/`. Asset extraction happens locally from your ROM.
 
 To copy that tree to your own mounted Pocket card:
@@ -45,30 +46,35 @@ make -C src/sm64 copy
 Building and copying are separate from publishing a release. The SM64
 `package` target and release publisher refuse binary distribution.
 
-## Retained normal runtime
+## Runtime: the standard os30 of SDK 0.9.10
 
-The qualified normal app and bundled os30 core are the SM64 pair recorded in
-[PERFORMANCE-TEST.txt](PERFORMANCE-TEST.txt):
+SM64 runs on the standard os30 image of openfpgaOS SDK 0.9.10 (core 0.9.7):
+the Half-Life profile at 95 MHz, seed 36, timing closed (+0.007 ns setup,
++0.098 ns hold).
 
 | Artifact | SHA-256 |
 |---|---|
-| Normal `app.elf` | `fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b` |
-| `runtime/pocket/os30.rbf_r` | `b1083c26b99c063684b411af1299e3b820c69f025ce6ee0003f6d7d4ab93a8e4` |
-| `runtime/pocket/os.bin` | `054abd4b3d2c57d55b4ecec23f2fcaa3703206db3df14ebe7793c22941d34ef7` |
+| `runtime/pocket/os30.rbf_r` | `97e8560c619dcf3c8800841b61f8d032ea022a10d8c6b315519d112fcb933523` |
+| `runtime/pocket/os.bin` | `56ba596b877cc28a249e41cacb3f5ee01a637217ea8a0c6e1fc3394916c94dd7` |
 
-The selected hardware is configured at 100 MHz. Its retained physical review
-reports slow-corner estimates of 91.75 and 90.33 MHz; **100 MHz timing closure
-was not established**. These estimates are not measured game FPS.
+That image dropped several features of the previous os30, and SM64 renders
+around them:
+
+| Removed from os30 | What SM64 does now |
+|---|---|
+| Texture mirroring (G_TX_MIRROR: Mario's shadow, star/circle transitions) | Samples a pre-mirrored copy of the texture with a doubled wrap mask; same texels as the RDP |
+| texel*C+D combiner (`OF_HW_GPU_COMBINE`; Goddard's title-screen head) | Two passes with the new fragment state 0x60: complemented texture x SHADE, then texture x PRIM added with depth EQUAL. Without 0x60: per-vertex colour |
+| N64-style VI output filter | Dropped; the LCD shows the frame buffer as rendered (sharper, more aliasing) |
+| 0x4B colour-index triangles, 8-bit span pixels | Only used by the palettized fallback for cores without `OF_HW_GPU_VCOLOR` |
+| Depth prefetch, early-Z capture, 8-word depth window | No app change; the GPU spends more time per depth-tested pixel |
 
 Only `os30.rbf_r` and `loader.bin` are selected by this game's core metadata.
 Other bitstreams and backups in `runtime/pocket/` are historical inputs;
-they are not extra SM64 menu variants. Do not replace the selected core with
-a Quake2-specialized image merely because both are named os30.
+they are not extra SM64 menu variants.
 
-The current SM64 renderer uses hardware feature detection and fallbacks.
-That is not qualification for another core: os20/os25, a new cache layout or
-a different GPU feature set needs separate application, rendering, audio and
-hardware validation. This checkout selects os30.
+The renderer keeps hardware feature detection and fallbacks. That is not
+qualification for another core: os20/os25 or a different GPU feature set
+needs separate application, rendering, audio and hardware validation.
 
 ## Diagnostic builds
 

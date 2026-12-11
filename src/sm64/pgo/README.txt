@@ -1,10 +1,19 @@
 Frozen renderer edge profiles
 
-These two GCC 13.2 gcda files are required source-build inputs for the qualified
-normal Pocket build (PROFILE=0 PERF_DIAG=0 GEOMETRY=1 GEOMETRY_REFERENCE=0).
-They contain measured execution counters, not ROM assets or executable code.
-Only gfx_pc.c and gfx_gpu.c consume them. Diagnostic and UART profiler builds
-do not use them; missing or stale data intentionally fails the normal build.
+This GCC 13.2 gcda file is a required source-build input for the normal Pocket
+build (PROFILE=0 PERF_DIAG=0 GEOMETRY=1 GEOMETRY_REFERENCE=0). It contains
+measured execution counters, not ROM assets or executable code. Only gfx_pc.c
+consumes it.
+
+gfx_gpu.c no longer has a profile (2026-12-10). SDK 0.9.10 changed of_gpu.h,
+which gfx_gpu.c inlines, and the renderer changed for the os30 image of that
+SDK (mirror copies, HILITE passes), so its frozen profile stopped matching
+(-Werror=coverage-mismatch). Its gcda file was removed and gfx_gpu.c builds
+at plain -O3 until a new profile is trained on the new image. The simulated
+CPU cost of that is about 0.3-0.8% of a gameplay frame (qsim estimate).
+
+Diagnostic and UART profiler builds do not use the profile; missing or stale
+data intentionally fails the normal build.
 
 The long nested training path is an opaque GCC auxiliary filename identity.
 It must remain unchanged because GCC hashes it into static-function profile
@@ -19,7 +28,8 @@ Build from the repository root using the existing SDK Docker/GCC 13.2 path:
 SHA-256 (files below home/.../gfx/):
   gfx_pc.gcda  ca5606e96b8c9e42cd7a534e0790d011e7ad2b98ec561b9b1c57496400236743
   gfx_gpu.gcda aa1fb6f70b62567dbfd7933d3f1dcf2f20f22cebd690a72adce42c9bee90d5fe
-Qualified normal ELF:
+               (removed 2026-12-10, see above)
+Qualified normal ELF of the 0.9.9 runtime (both profiles):
   fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b
 
 Provenance in the companion openfpgaCore repository:

@@ -342,6 +342,10 @@ static uint32_t _gpu_base;
 #define GPU_STATUS_TRANSLUC_BUSY 0x8u /* SRAM translucency LUT upload/lookup busy */
 #define GPU_STATUS_DMA_DESC_FULL 0x40u /* command DMA descriptor FIFO full */
 
+/* Status reads of_gpu_init() spends waiting for earlier GPU work before it
+ * resets anyway: a few frames' worth, so only a hung GPU reaches it. */
+#define OF_GPU_INIT_IDLE_POLLS 1000000u
+
 /* ================================================================
  * Command IDs
  * ================================================================ */
@@ -958,10 +962,22 @@ static inline void of_gpu_init(void) {
     OF_GPU_WAIT_PROFILE_RESET();
     _gpu_state_valid = 0;
     _gpu_span_hdr_valid = 0;
+    /* A soft reset drops the GPU's memory requests at once, but the memory
+     * arbiter still waits for the ones it has accepted.  Resetting a busy GPU
+     * can therefore hang it, or block the CPU's own memory access.  Let
+     * earlier work finish first; bounded, so a hung GPU still gets reset. */
+    for (uint32_t i = OF_GPU_INIT_IDLE_POLLS;
+         i != 0u && (GPU_STATUS & GPU_STATUS_BUSY); i--) {}
     GPU_CTRL = 6;               /* soft_reset | ring_reset */
     for (volatile int i = 0; i < 100; i++) {}
     GPU_CTRL = 4;               /* ring_reset: clear wr_addr + wrptr + rdptr */
     GPU_CTRL = 1;               /* enable */
+    /* Texture fetches start on SDRAM, whatever a previous app left routed to
+     * fast texture memory (neither reset clears the route).  The soft reset
+     * stopped the pipeline and the delay outlasts any texture-cache fill in
+     * flight, so the fill response mux cannot switch mid-burst.  The register
+     * is ignored on cores without fast texture memory. */
+    _GPU_FAST_TEX_ENABLE = 0u;
     /* Soft/ring reset does not clear the completed fence on existing cores.
      * Start beyond it so reinitialization cannot accept a stale completion. */
     _gpu_fence_next = GPU_FENCE_REACHED + 1u;
@@ -1197,6 +1213,9 @@ static inline void of_gpu_prepare_framebuffer_for_cpu(void) {
 
 static inline void of_gpu_shutdown(void) {
     of_gpu_finish();
+    /* Leave texture fetches on SDRAM for whatever runs next (the GPU is idle,
+     * so no fill is in flight).  Ignored without fast texture memory. */
+    _GPU_FAST_TEX_ENABLE = 0u;
     GPU_CTRL = 0;
     _gpu_state_valid = 0;
     _gpu_span_hdr_valid = 0;

@@ -5,8 +5,10 @@
  * gfx_gpu.h -- openfpgaOS hardware (os30) GPU rendering backend for SM64.
  *
  * Implements GfxRenderingAPI by emitting of_gpu vertex-triangle commands
- * (CMD_SET_TRI_STATE 0x4A + CMD_DRAW_VERT_TRI 0x4B).  Output is an 8-bit
- * indexed (RGB332) framebuffer shaded through a 64-row palookup colormap.
+ * (CMD_SET_TRI_STATE 0x4A + the RGB565 CMD_DRAW_VERT_TRI_RGB 0x4E, and the
+ * 0x56/0x54 vertex cache).  Output is an RGB565 framebuffer; the 8-bit
+ * palettized form (0x4B) remains only as a fallback for cores without
+ * OF_HW_GPU_VCOLOR, which the standard os30 is not.
  *
  * gfx_gpu owns all of_gpu.h state (that header must be included from a
  * single TU), so the window-manager backend drives boot/present through

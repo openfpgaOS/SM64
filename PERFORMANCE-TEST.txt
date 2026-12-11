@@ -18,9 +18,21 @@ profiles. From the repository root:
 See src/sm64/pgo/README.txt for profile provenance and build requirements.
 The PROFILE=1 UART mode and PERF_DIAG=1 panel mode do not consume those profiles.
 
-Retained normal app SHA-256:
+Runtime since 2026-12-10: the standard os30 of SDK 0.9.10, SHA-256
+  97e8560c619dcf3c8800841b61f8d032ea022a10d8c6b315519d112fcb933523
+gfx_gpu.c builds without a profile on it (src/sm64/pgo/README.txt). The
+simulated CPU time per frame (Half-Life qsim model of this core, est_cycles
+at 95 MHz; no GPU, SD or memory-contention timing) against the 0.9.9 app:
+  gameplay and attract demos   +0.3% to +0.8%
+  title screen (Mario's head)  62.9 -> 68.1 ms (+8%: the second HILITE pass)
+The image lacks depth prefetch, early-Z capture and the 8-word depth window,
+so GPU-bound views are expected to be slower on a Pocket; not yet measured.
+
+Previous (0.9.9 runtime) normal app SHA-256:
   fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b
-Current os30 runtime SHA-256:
+Previous os30 runtime SHA-256 (SDK 0.9.9, until 2026-12-10):
+  80c1a845218bb531f2d8aed583761944c6f93373e3319c7cc667dc90d231d762
+os30 runtime SHA-256 when that app was qualified:
   b1083c26b99c063684b411af1299e3b820c69f025ce6ee0003f6d7d4ab93a8e4
 Normal-build reproduction and actual color/depth comparisons are recorded in:
   ../openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-delivery-v7/

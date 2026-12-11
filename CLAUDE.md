@@ -33,6 +33,14 @@ After making changes to the firmware or renderer:
 
 4. **Desktop smoke build (optional, SDL2):** `cd src/sm64 && make test` → `./app_pc`
 
-The build defines `TARGET_OPENFPGA`. The renderer is palettized (8-bit RGB332
-framebuffer + 64-row palookup colormap, CI8 textures, per-vertex shade-row
-lighting) — an intentional trade for running on the os30 hardware GPU.
+The build defines `TARGET_OPENFPGA`. The renderer draws RGB565 truecolor
+(RGB565 textures, per-vertex RGB Gouraud, 0x56/0x54 vertex cache); the 8-bit
+palettized form is only a fallback for cores without `OF_HW_GPU_VCOLOR`.
+
+The runtime is the standard os30 of SDK 0.9.10 (the Half-Life profile). It has
+no texture mirroring, texel*C+D combiner or VI filter: `gfx_gpu.c` samples
+pre-mirrored texture copies and draws the HILITE combiner in two passes with
+the 0x60 fragment state (README "Runtime"). `gfx_gpu.c` has no PGO profile
+any more (`src/sm64/pgo/README.txt`); `gfx_pc.c` keeps its frozen profile, so
+any change to `gfx_pc.c` needs a new one. Run
+`python3 tools/check_sm64_optimization.py --sanitize` after renderer changes.
