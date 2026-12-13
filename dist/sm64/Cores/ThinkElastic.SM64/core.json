@@ -7,8 +7,8 @@
             "description": "SM64 on openfpgaOS",
             "author": "ThinkElastic",
             "url": "",
-            "version": "1.0.2",
-            "date_release": "2026-12-10"
+            "version": "1.0.3",
+            "date_release": "2026-12-12"
         },
         "framework": {
             "target_product": "Analogue Pocket",
