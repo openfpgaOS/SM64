@@ -1,3 +1,17 @@
+# Pocket release 2026-12-26, SDK 1.1.0 (openfpgaOS core 1.1.0, OS 1.1.0).
+# pocket/os.bin is the OS 1.1.0 kernel (sha256 1eb00b5b). All three images
+# run CPU and GPU at 95 MHz and SDRAM at 142.5 MHz and carry the boot code of
+# the same firmware link (firmware.mif b908a32d plus the SDRAM clock word);
+# pair them only with this os.bin. Built with OSxx_OPTIMIZED=1 AUDIO_BANK=1
+# FASTPATH=1 SDRAM_142=1. All paths inside the FPGA pass timing:
+# os20: seed 31, setup +0.017 ns, worst hold +0.038 ns.
+# os25: seed 31, setup +0.173 ns, worst hold +0.015 ns.
+# os30: seed 1, setup +0.135 ns, worst hold +0.094 ns.
+# The SDRAM pins cannot be signed off on paper at 142.5 MHz; clock phase and
+# read point come from a 30 minute test on one Pocket.
+# ap_core.sof is the os25 fit. loader.bin unchanged. Other entries keep their
+# prior provenance; images not listed here predate this kernel. Earlier notes
+# below describe earlier images.
 # Pocket release 2026-12-12 (openfpgaOS core 1.0.0, source 07c39cc, SDK 1.0.0):
 # pocket/os.bin (OS 1.0.0), ap_core.sof (os25) and the os20, os25, os30 images. All run
 # the CPU, GPU and SDRAM at 95 MHz, pass every timing check and carry the boot
@@ -25,11 +39,11 @@
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 7ad72ca3b39a9ec241d92999979b1877  ./mister/openfpgaOS.rbf
 a31391dd00da16333bade23b6c337fdf  ./mister/os.bin
-fefa843d135f27890a7c7bcbae607101  ./pocket/ap_core.sof
+17ba093097d1d902a05c5c8b0bb665ca  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-069d5ad5ca01dbdb2e2a61deb301d085  ./pocket/os.bin
-4a47852ad32e9b314225176b407b1cc1  ./pocket/os20.rbf_r
-fa4544c7928e9ca2b6db0280f174e2a5  ./pocket/os25.rbf_r
+3acbfef16b12c614d446639589819654  ./pocket/os.bin
+5fcc71e686c053bdcb646bdf7bc308b3  ./pocket/os20.rbf_r
+2c65246a6d88c08fe0c125bbc66e1cab  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
 25d246eb89e30554d33b13a593a14c84  ./pocket/os30-base.rbf_r
 a1673b678316a0c916e38a435b205de0  ./pocket/os30-c84.rbf_r
@@ -39,7 +53,7 @@ e84a493b253fbff5417b403d3a56a1f9  ./pocket/os30-perf.rbf_r
 a0811076cb58ea950f39cdecf67332be  ./pocket/os30-vtx.rbf_r
 9526c5b0614b5b393f846253e3a18d4d  ./pocket/os30-w1.rbf_r
 e009b35f82752f2fa556f31366758783  ./pocket/os30-w2.rbf_r
-6039fdfd079b018f60dcf0d75b0dda99  ./pocket/os30.rbf_r
+5df55785c16430ca262f6c1ea3fc4085  ./pocket/os30.rbf_r
 60b2fd5cf68a6afc91f62db02300fe93  ./pocket/os30.rbf_r.prevdeploy.bak
 600c8a1be4aa12d06c9922b51eb80987  ./pocket/os30.rbf_r.quadratic.bak
 2ffef5771cd66bb2d0cf44e697346e1b  ./pocket/os30hwmix3.rbf_r
