@@ -46,18 +46,23 @@ make -C src/sm64 copy
 Building and copying are separate from publishing a release. The SM64
 `package` target and release publisher refuse binary distribution.
 
-## Runtime: the standard os30 of SDK 0.9.10
+## Runtime: the standard os30 of SDK 1.1.0
 
-SM64 runs on the standard os30 image of openfpgaOS SDK 0.9.10 (core 0.9.7):
-the Half-Life profile at 95 MHz, seed 36, timing closed (+0.007 ns setup,
-+0.098 ns hold).
+SM64 runs on the standard os30 image of openfpgaOS SDK 1.1.0 (core 1.1.0, seed
+1): the Half-Life profile with CPU and GPU at 95 MHz and SDRAM at 142.5 MHz.
+Every path inside the FPGA passes timing (+0.135 ns setup, +0.094 ns hold).
+
+The memory connections miss the calculated worst-case timing at 142.5 MHz, and
+that speed has only been tested on one Pocket. If yours crashes or shows
+picture errors, build SM64 1.0.3 (commit `1cdd1b3`) instead, which runs the
+memory at 95 MHz.
 
 | Artifact | SHA-256 |
 |---|---|
-| `runtime/pocket/os30.rbf_r` | `97e8560c619dcf3c8800841b61f8d032ea022a10d8c6b315519d112fcb933523` |
-| `runtime/pocket/os.bin` | `56ba596b877cc28a249e41cacb3f5ee01a637217ea8a0c6e1fc3394916c94dd7` |
+| `runtime/pocket/os30.rbf_r` | `ace53fa3e6c93e3265ae5ddfb5b82cea79cc4f79dd436407596c33a42dcc3b0e` |
+| `runtime/pocket/os.bin` | `1eb00b5ba253c25411d335ca85e8970635032f865d7f92ac1f2816c4eac914c6` |
 
-That image dropped several features of the previous os30, and SM64 renders
+Since SDK 0.9.10 the image lacks several features of the os30 before it, and SM64 renders
 around them:
 
 | Removed from os30 | What SM64 does now |
