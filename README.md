@@ -46,9 +46,9 @@ make -C src/sm64 copy
 Building and copying are separate from publishing a release. The SM64
 `package` target and release publisher refuse binary distribution.
 
-## Runtime: the standard os30 of SDK 1.1.1
+## Runtime: the standard os30 of SDK 1.1.2
 
-SM64 runs on the standard os30 image of openfpgaOS SDK 1.1.1 (core 1.1.1, seed
+SM64 runs on the standard os30 image of openfpgaOS SDK 1.1.2 (core 1.1.2, seed
 6): the Half-Life profile with CPU and GPU at 95 MHz and SDRAM at 158.3 MHz.
 Every path inside the FPGA passes timing (+0.085 ns setup, +0.045 ns hold).
 
@@ -59,8 +59,8 @@ picture errors, build SM64 1.1.0 (tag `sm64-v1.1.0`, memory at 142.5 MHz) or
 
 | Artifact | SHA-256 |
 |---|---|
-| `runtime/pocket/os30.rbf_r` | `afb3be0d82c2b27d99543e3ec52b4c96ecb8e9d1d4956c40b3a9a64e52397c6d` |
-| `runtime/pocket/os.bin` | `1f75fdffeb977e6a37077c50bfc80428f60c1ad389d3c98e609ff1fb820f4a14` |
+| `runtime/pocket/os30.rbf_r` | `6262f23e23c1b167261fe56f9652a720e94af48b1435a6f3a9e6f2275ef6f00a` |
+| `runtime/pocket/os.bin` | `0d2e01714597a0ce8e2ce85a0b98249277436ae37e11f1372e784389ecd12a52` |
 
 Since SDK 0.9.10 the image lacks several features of the os30 before it, and SM64 renders
 around them:
