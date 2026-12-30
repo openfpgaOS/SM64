@@ -23,6 +23,7 @@
 #include "of.h"
 #include "of_input.h"
 #include "perf_pocket.h"
+#include "../sm64/src/pc/gfx/gfx_gpu.h"
 
 /* Analog dead zone in of_input's int16 stick range (~7.3%). */
 #define DEADZONE 2400
@@ -92,6 +93,14 @@ static void controller_of_read(OSContPad *pad) {
     of_input_state(0, &st);
 
     uint32_t b = sm64_perf_input(st.buttons);
+
+    /* Select + Start: next picture size. Select + L: texture filter on/off. */
+    static uint32_t chord_was;
+    const uint32_t chord = (b & OF_BTN_SELECT) ? b & (OF_BTN_START | OF_BTN_L1) : 0;
+    if (chord & ~chord_was & OF_BTN_START) gfx_gpu_next_size();
+    if (chord & ~chord_was & OF_BTN_L1) gfx_gpu_toggle_filter();
+    chord_was = chord;
+    b &= ~chord;
 
     /* Face buttons, on the Pocket's SNES-style diamond (X top, Y left,
      * A right, B bottom):

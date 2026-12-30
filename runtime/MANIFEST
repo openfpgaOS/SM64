@@ -1,3 +1,17 @@
+# Pocket release 2026-12-29 (openfpgaOS core 1.2.0, OS 1.2.0):
+# pocket/os.bin, ap_core.sof (os25) and these images. The boot code in the images
+# is that of 1.1.2; it runs every os.bin with the same link id (c0e98ace).
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.045 ns, worst hold +0.022 ns
+# os25: CPU/memory 100/160 MHz, seed 37, setup +0.008 ns, worst hold +0.092 ns
+# os30: CPU/memory 95/158.3 MHz, seed 1, setup +0.174 ns, worst hold +0.018 ns
+# os20, os25: the files of 1.1.2, unchanged.
+# os30: new, one image for Quake II, Half-Life and SM64: the see-through surfaces of
+# the former Quake II image, bilinear texture filter with dithering, keyboard and
+# mouse at the dock; VGA and one PlayStation pad or PS/2 on the Analogizer.
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # Pocket release 2026-12-29 (openfpgaOS core 1.1.2, OS 1.1.2):
 # pocket/os.bin, ap_core.sof (os25) and these images. They carry the boot code from
 # the same firmware build as os.bin; pair them only with each other.
@@ -63,7 +77,7 @@
 a31391dd00da16333bade23b6c337fdf  ./mister/os.bin
 c65c24df2166781b365f31bce237d3f3  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-30df81c2ac471c0d9e0f939f3d0b8995  ./pocket/os.bin
+d0513baea5f27822a886863bd99288a6  ./pocket/os.bin
 56fec46d49977f1243afa85cd1534ed8  ./pocket/os20.rbf_r
 453d38bc9254c579fccd06a6884fcf8f  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
@@ -75,7 +89,7 @@ e84a493b253fbff5417b403d3a56a1f9  ./pocket/os30-perf.rbf_r
 a0811076cb58ea950f39cdecf67332be  ./pocket/os30-vtx.rbf_r
 9526c5b0614b5b393f846253e3a18d4d  ./pocket/os30-w1.rbf_r
 e009b35f82752f2fa556f31366758783  ./pocket/os30-w2.rbf_r
-90e79eb6ccb93e8146d8de7be4a6630a  ./pocket/os30.rbf_r
+ea1a0a3e4474a232788bfb9afa627de0  ./pocket/os30.rbf_r
 60b2fd5cf68a6afc91f62db02300fe93  ./pocket/os30.rbf_r.prevdeploy.bak
 600c8a1be4aa12d06c9922b51eb80987  ./pocket/os30.rbf_r.quadratic.bak
 2ffef5771cd66bb2d0cf44e697346e1b  ./pocket/os30hwmix3.rbf_r

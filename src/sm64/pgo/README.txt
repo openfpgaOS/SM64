@@ -1,51 +1,48 @@
-Frozen renderer edge profiles
+Execution profile of the whole game
 
-This GCC 13.2 gcda file is a required source-build input for the normal Pocket
-build (PROFILE=0 PERF_DIAG=0 GEOMETRY=1 GEOMETRY_REFERENCE=0). It contains
-measured execution counters, not ROM assets or executable code. Only gfx_pc.c
-consumes it.
+pgo/sm64-profile/ holds GCC 13.2 counter files (.gcda), one per source file. The normal Pocket build (PROFILE=0
+PERF_DIAG=0 GEOMETRY=1 GEOMETRY_REFERENCE=0) compiles every file with its counters: GCC then knows which branches are
+taken, which functions are hot and which code hardly ever runs. The files contain execution counts, no ROM assets and
+no executable code. They replace the profile that covered gfx_pc.c alone.
 
-gfx_gpu.c no longer has a profile (2026-12-10). SDK 0.9.10 changed of_gpu.h,
-which gfx_gpu.c inlines, and the renderer changed for the os30 image of that
-SDK (mirror copies, HILITE passes), so its frozen profile stopped matching
-(-Werror=coverage-mismatch). Its gcda file was removed and gfx_gpu.c builds
-at plain -O3 until a new profile is trained on the new image. The simulated
-CPU cost of that is about 0.3-0.8% of a gameplay frame (qsim estimate).
+Training: the app simulator (qsim, os30 model) plays 1,200 pictures in each of eleven levels with sound: 4, 5, 6, 8, 9,
+13, 16, 17, 22, 23, 30. The buttons run, jump, turn, punch and move the camera.
+Test: levels 7, 10, 12, 14 and 24, which the training did not use, with other buttons.
 
-Diagnostic and UART profiler builds do not use the profile; missing or stale
-data intentionally fails the normal build.
+Effect in the test levels, CPU cycles per picture in the simulator's os30 model, against the build with the old profile
+of gfx_pc.c: see the openfpgaCore performance search, RESULTS.md, entry T71. All pixels are the same.
 
-The long nested training path is an opaque GCC auxiliary filename identity.
-It must remain unchanged because GCC hashes it into static-function profile
-IDs. The compiler reads files below this checkout's local pgo/ directory; it
-does not need the original /home/alberto directory. Build outputs remain in
-the current object tree. The Makefile retains the exact compiler options
-used for the qualified rebuild, including its profile dump option.
+The object names in the counter files start with /sm64-profile/, a made-up path. GCC mixes the object name into the
+profile IDs of static functions; training and use both pass this name with -dumpdir, so a build gives the same code in
+any folder. No such folder is needed.
 
-Build from the repository root using the existing SDK Docker/GCC 13.2 path:
-  make -C src/sm64 -j4 PROFILE=0 PERF_DIAG=0 "$(pwd)/.obj/sm64/app.elf"
+After a change of the source: a changed function is compiled without its counters and GCC warns about it
+(-Wcoverage-mismatch). The code stays correct, only this function loses the gain. Train again after larger changes or
+with another compiler version:
 
-SHA-256 (files below home/.../gfx/):
-  gfx_pc.gcda  ca5606e96b8c9e42cd7a534e0790d011e7ad2b98ec561b9b1c57496400236743
-  gfx_gpu.gcda aa1fb6f70b62567dbfd7933d3f1dcf2f20f22cebd690a72adce42c9bee90d5fe
-               (removed 2026-12-10, see above)
-Qualified normal ELF of the 0.9.9 runtime (both profiles):
-  fff132a5ee34d625a279fbf612e4abe54faa122fe519b386130f5ee230dfe63b
+  bash tools/pgo/train.sh QSIM APP_PROFILE DATA_DIR
 
-Provenance in the companion openfpgaCore repository:
-  docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/profile-data/
-  docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-delivery-v7/prepared.json
-  docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-delivery-v7/rebuild-proof.json
-  docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-coupled-v1/manifest.json
+It builds with PGO_TRAIN=1 into .obj/sm64-train (pocket/pgo_train.c prints the counters at the end), plays the levels,
+merges the counters and prints the new folder. The simulator needs the level and button settings that come with the
+performance search (patches/sm64/training).
 
-The files match the original measured profiles byte for byte. Training and
-evaluation use the same deterministic 721-frame Bob-omb workload; reported
-improvements are in-sample model results, not measured Pocket FPS. The GCC
-freestanding stream retains runs=0 and sum_max=0; no counters or summaries
-were edited. The normal executable contains no training instrumentation.
-The portable ordinary build reproduced both renderer objects and the full
-ELF exactly. Separate coupled RTL checks compared 16 warm/cold color/depth
-buffers. Other levels do not have a new full-game equivalence proof.
+make LTO=1 adds link-time optimization (off by default). In the simulator it saves another 1 to 2% of the CPU time with
+the same pictures. The display lists that some files declare with another type than they are defined with are the reason
+to test it on the device first.
 
-Source or compiler changes require fresh matching profiles and qualification;
-do not suppress coverage-mismatch or missing-profile errors to reuse them.
+The PROFILE=1, PERF_DIAG=1 and GEOMETRY_REFERENCE=1 builds do not use the profile.
+
+Places of the functions
+
+One picture runs more code than the instruction cache holds (64 KB on os30, 32 KB on MiSTer). With the functions one
+behind the other each set of the cache sees three or more busy lines in turn and keeps none of them. function-order.txt
+gives every function a place at which most sets see only two; the code that runs once per picture meets in the few other
+sets. Functions that never ran fill the gaps, so the program does not grow. The linker uses the file through FUNC_ORDER
+(src/sdk/sdk.mk); an SDK without that variable ignores it.
+
+Effect in the simulator, levels 6, 9, 10 and 24, all pictures the same: 1.5% fewer CPU cycles on os30, 0.4 to 1.2% on
+MiSTer.
+
+The places belong to this program and compiler. After small changes most of the gain stays (names that no longer exist
+are ignored, a function that grew moves its neighbours). After larger ones make a new file: tools/function-order in the
+patches of the openfpgaCore performance search, about 15 minutes. The training build (PGO_TRAIN=1) does not use it.

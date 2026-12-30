@@ -50,5 +50,7 @@ __pycache__/
 /src/sm64/pgo/**
 !/src/sm64/pgo/**/
 !/src/sm64/pgo/README.txt
+!/src/sm64/pgo/function-order.txt
+!/src/sm64/pgo/sm64-profile/**
 !/src/sm64/pgo/home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/gfx_pc.gcda
 !/src/sm64/pgo/home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/gfx_gpu.gcda

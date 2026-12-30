@@ -26,9 +26,6 @@
 #include "of_video.h"
 #include "of_timer.h"
 
-#define SCREEN_WIDTH  320
-#define SCREEN_HEIGHT 240
-
 static void gfx_of_init(UNUSED const char *game_name, UNUSED bool start_in_fullscreen) {
     of_video_init();
     gfx_gpu_boot();
@@ -91,11 +88,11 @@ static void gfx_of_main_loop(void (*run_one_game_iter)(void)) {
 }
 
 static void gfx_of_get_dimensions(uint32_t *width, uint32_t *height) {
-    *width = SCREEN_WIDTH;
-    *height = SCREEN_HEIGHT;
+    gfx_gpu_get_size(width, height);
 }
 
 static void gfx_of_handle_events(void) {
+    gfx_gpu_poll_options();
 }
 
 static bool gfx_of_start_frame(void) {

@@ -37,7 +37,7 @@ The build defines `TARGET_OPENFPGA`. The renderer draws RGB565 truecolor
 (RGB565 textures, per-vertex RGB Gouraud, 0x56/0x54 vertex cache); the 8-bit
 palettized form is only a fallback for cores without `OF_HW_GPU_VCOLOR`.
 
-The runtime is the standard os30 of SDK 1.1.2 (the Half-Life profile). It has
+The runtime is the standard os30 of SDK 1.2.0 (the Half-Life profile). It has
 no texture mirroring, texel*C+D combiner or VI filter: `gfx_gpu.c` samples
 pre-mirrored texture copies and draws the HILITE combiner in two passes with
 the 0x60 fragment state (README "Runtime"). `gfx_gpu.c` has no PGO profile

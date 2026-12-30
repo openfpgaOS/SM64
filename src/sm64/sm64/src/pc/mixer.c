@@ -163,29 +163,43 @@ static int16_t *predecode_decode_sample(const uint8_t *in0, const int16_t *book,
 
     const uint8_t *in = in0;
     int16_t *out = pcm;
-    int16_t p1 = 0, p2 = 0;   /* out[-1], out[-2] (predictor history) */
+    int32_t p1 = 0, p2 = 0;   /* out[-1], out[-2] (predictor history) */
     for (uint32_t f = 0; f < nframes; f++) {
-        int shift = *in >> 4;
+        /* The sums of aADPCMdecImpl, written out: the predictor column c0..c7 and
+         * the eight residuals i0..i7 stay in registers.  The loop over them took
+         * more than twice as long, 1.6 s of the start. */
+        int up = (*in >> 4) + 16;
         int table_index = *in++ & 0xf;
         if (table_index >= npred) table_index = npred - 1;
-        const int16_t (*t)[8] = tbl[table_index];
+        const int16_t *a = tbl[table_index][0], *c = tbl[table_index][1];
+        const int32_t c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
+        const int32_t c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7];
         for (int b = 0; b < 2; b++) {
-            int16_t ins[8];
-            int j, k;
-            for (j = 0; j < 4; j++) {
-                ins[j * 2]     = (int16_t)((((*in >> 4) << 28) >> 28) << shift);
-                ins[j * 2 + 1] = (int16_t)((((*in++ & 0xf) << 28) >> 28) << shift);
-            }
-            for (j = 0; j < 8; j++) {
-                int32_t acc = t[0][j] * p2 + t[1][j] * p1 + (ins[j] << 11);
-                for (k = 0; k < j; k++) {
-                    acc += t[1][(j - k) - 1] * ins[k];
-                }
-                acc >>= 11;
-                out[j] = clamp16(acc);
-            }
-            p2 = out[6];
-            p1 = out[7];
+            uint32_t w = (uint32_t) in[0] << 24 | (uint32_t) in[1] << 16
+                       | (uint32_t) in[2] << 8 | in[3];
+            in += 4;
+#define RESIDUAL(n) ((int32_t)((uint32_t)((int32_t)(w << (4 * (n))) >> 28) << up) >> 16)
+            const int32_t i0 = RESIDUAL(0), i1 = RESIDUAL(1), i2 = RESIDUAL(2), i3 = RESIDUAL(3);
+            const int32_t i4 = RESIDUAL(4), i5 = RESIDUAL(5), i6 = RESIDUAL(6), i7 = RESIDUAL(7);
+#undef RESIDUAL
+            out[0] = clamp16((a[0] * p2 + c0 * p1 + (i0 << 11)) >> 11);
+            out[1] = clamp16((a[1] * p2 + c1 * p1 + c0 * i0 + (i1 << 11)) >> 11);
+            out[2] = clamp16((a[2] * p2 + c2 * p1 + c1 * i0 + c0 * i1 + (i2 << 11)) >> 11);
+            out[3] = clamp16((a[3] * p2 + c3 * p1 + c2 * i0 + c1 * i1 + c0 * i2
+                              + (i3 << 11)) >> 11);
+            out[4] = clamp16((a[4] * p2 + c4 * p1 + c3 * i0 + c2 * i1 + c1 * i2 + c0 * i3
+                              + (i4 << 11)) >> 11);
+            out[5] = clamp16((a[5] * p2 + c5 * p1 + c4 * i0 + c3 * i1 + c2 * i2 + c1 * i3
+                              + c0 * i4 + (i5 << 11)) >> 11);
+            const int32_t o6 = clamp16((a[6] * p2 + c6 * p1 + c5 * i0 + c4 * i1 + c3 * i2
+                                        + c2 * i3 + c1 * i4 + c0 * i5 + (i6 << 11)) >> 11);
+            const int32_t o7 = clamp16((a[7] * p2 + c7 * p1 + c6 * i0 + c5 * i1 + c4 * i2
+                                        + c3 * i3 + c2 * i4 + c1 * i5 + c0 * i6
+                                        + (i7 << 11)) >> 11);
+            out[6] = (int16_t) o6;
+            out[7] = (int16_t) o7;
+            p2 = o6;
+            p1 = o7;
             out += 8;
         }
     }

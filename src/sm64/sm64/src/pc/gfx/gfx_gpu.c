@@ -121,9 +121,17 @@ static int g_geometry_matrix_valid;
 static uint32_t g_geometry_serial;
 int gfx_gpu_geometry_enabled(void) { return GFX_GPU_GEOMETRY_WORKER_APP && g_geometry; }
 
-#define SCR_W       320
-#define SCR_H       240
-#define FB_STRIDE   SCR_W
+/* Picture size. 320x240 at boot; gfx_gpu_poll_options() changes it between
+ * frames. Rows of the depth buffer start on whole 64-byte lines. */
+#define BASE_W      320
+#define BASE_H      240
+#define MAX_W       640
+#define MAX_H       480
+static int g_scr_w = BASE_W, g_scr_h = BASE_H;
+static int g_fb_row = BASE_W * 2;        /* framebuffer bytes per row */
+#define SCR_W       g_scr_w
+#define SCR_H       g_scr_h
+#define Z_ROW       ((SCR_W * ZBUF_ELEM + 63) & ~63)
 #define CMAP_ROWS   64
 #define ZBUF_ELEM   2            /* 16-bit z entries */
 #define RAMP_W      256          /* identity ramp for untextured tris */
@@ -345,17 +353,20 @@ static int           g_fb_bpp = 1;      /* framebuffer bytes/pixel (1 CI8, 2 RGB
  * CPU-written neighbour's writeback can land on the texel the GPU samples. */
 static uint16_t      g_white_tex[32] __attribute__((aligned(64)));
 static uint32_t      g_white_addr;
+/* All texels white, and the 1x1 texture in the middle: the texture filter also
+ * reads the neighbours of a texel. */
+#define WHITE_OFFSET 32u
 
 /* viewport (NDC -> screen), set by set_viewport — mirrors gfx_soft */
-static float g_cx = SCR_W * 0.5f, g_cy = SCR_H * 0.5f;
-static float g_hw = SCR_W * 0.5f, g_hh = SCR_H * 0.5f;
+static float g_cx = BASE_W * 0.5f, g_cy = BASE_H * 0.5f;
+static float g_hw = BASE_W * 0.5f, g_hh = BASE_H * 0.5f;
 /* Quantized viewport coefficients change only at set_viewport. The clip
  * projection consumes these exact integers for every fallback vertex. */
-static int32_t g_clip_cx = SCR_W / 2, g_clip_cy = (SCR_H / 2) * 16;
-static int32_t g_clip_hw = SCR_W / 2, g_clip_hh = (SCR_H / 2) * 16;
+static int32_t g_clip_cx = BASE_W / 2, g_clip_cy = (BASE_H / 2) * 16;
+static int32_t g_clip_hw = BASE_W / 2, g_clip_hh = (BASE_H / 2) * 16;
 
 /* scissor / depth state */
-static int16_t g_clip_x0, g_clip_y0, g_clip_x1 = SCR_W, g_clip_y1 = SCR_H;
+static int16_t g_clip_x0, g_clip_y0, g_clip_x1 = BASE_W, g_clip_y1 = BASE_H;
 static int g_z_test, g_z_write;
 
 /* sticky-state dedup: skip re-emitting an identical SET_TRI_STATE. */
@@ -382,6 +393,22 @@ static void gpu_material_changed(void) {
  * Per-generation ownership remains gpu_tex_slot_begin's existing contract. */
 static uint32_t g_fast_tex_top, g_fast_tex_size;
 static int g_fast_tex_active;
+
+/* Texture filter: bit 1 of the routing register, so both are written together.
+ * It is one switch for the whole GPU, outside the command stream; the hardware
+ * filters only rows with depth or perspective, which leaves text, HUD and other
+ * flat 2D drawing sharp. gfx_pc.c adds the half texel for G_TF_BILERP, which
+ * also fits the filter's texel centres. Cores without the filter ignore it.
+ * The GPU must be idle. */
+static int g_filter;
+static void gpu_route(int fast) {
+#ifndef OF_PC
+    _GPU_FAST_TEX_ENABLE = (fast ? 1u : 0u) | (g_filter ? 2u : 0u);
+    GPU_TEX_FLUSH = 1u;
+#else
+    (void)fast;
+#endif
+}
 
 /* Private LOD5 source pool. Immutable ELF Vtx data only. Capacity misses may
  * recycle the complete idle pool, at most once per120 rendered frames after
@@ -454,9 +481,9 @@ static __attribute__((cold, noinline)) void gpu_fast_tex_fallback(void) {
     /* This can run inside a lazy alpha-mask creation. Already emitted draws
      * must retire; remaining CPU-side triangles select SDRAM at emission. */
     of_gpu_finish();
-    _of_gpu_route_fast_tex(0);
+    gpu_route(0);
     g_fast_tex_active = 0;
-    g_white_addr = (uint32_t)(uintptr_t)g_white_tex;
+    g_white_addr = (uint32_t)(uintptr_t)g_white_tex + WHITE_OFFSET;
     g_st_cache_valid = 0;
     gpu_material_changed();
 }
@@ -512,8 +539,8 @@ static __attribute__((cold, noinline)) void gpu_fast_tex_init(const struct of_ca
     /* Boot has no queued draw; upload the permanent white texel before routing
      * untextured triangles and colored rectangles to the dedicated chip. */
     if (gpu_fast_tex_upload(&address, &capacity, g_white_tex, sizeof(g_white_tex))) {
-        g_white_addr = address;
-        _of_gpu_route_fast_tex(1);
+        g_white_addr = address + WHITE_OFFSET;
+        gpu_route(1);
         g_st_cache_valid = 0;
         gpu_material_changed();
     }
@@ -631,7 +658,7 @@ void gfx_gpu_boot(void) {
         /* The route register survives GPU soft reset. Start in SDRAM
          * even if a prior application left the fast domain selected. */
         of_gpu_finish();
-        _of_gpu_route_fast_tex(0);
+        gpu_route(0);
         /* Supported cores accept cached command batches directly into BRAM. */
         of_gpu_use_cpu_ring();
 #ifndef OF_PC
@@ -655,7 +682,9 @@ void gfx_gpu_boot(void) {
             of_video_get_mode(&cur);
             if (cur.color_mode == OF_VIDEO_MODE_RGB565) {
                 g_fb_bpp = 2;
-                g_white_tex[0] = 0xFFFF; /* 1x1 white texel for untextured tris */
+                g_fb_row = cur.stride;
+                for (int i = 0; i < 32; i++)
+                    g_white_tex[i] = 0xFFFF; /* white texel for untextured tris */
                 /* The GPU DMA-fetches this texel straight from SDRAM.  A ONE-TIME
                  * cbo.flush at init is writeback-timing-fragile (cache.c documents
                  * that cbo.flush does not wait for the d_axi writeback to reach DRAM;
@@ -667,12 +696,14 @@ void gfx_gpu_boot(void) {
                  * = "almost black head with some sheen".  Write the texel through the
                  * UNCACHED SDRAM alias so DRAM is guaranteed white before the first
                  * fetch — the reliable path cache.c prescribes for HW-read buffers. */
-                *(volatile uint16_t *)of_uncached(g_white_tex) = 0xFFFF;
+                for (int i = 0; i < 32; i++)
+                    ((volatile uint16_t *)of_uncached(g_white_tex))[i] = 0xFFFF;
                 of_cache_flush_range(g_white_tex, sizeof(g_white_tex));
-                g_white_addr = (uint32_t)(uintptr_t)g_white_tex;
+                g_white_addr = (uint32_t)(uintptr_t)g_white_tex + WHITE_OFFSET;
                 gpu_fast_tex_init(caps);
             } else {
                 g_truecolor = 0;        /* RGB565 unavailable → palettized */
+                g_fb_row = BASE_W;
             }
         }
 
@@ -699,9 +730,13 @@ void gfx_gpu_boot(void) {
             g_ramp_addr = (uint32_t)(uintptr_t)g_ramp;
         }
 
-        g_zbuf = malloc((size_t)SCR_W * SCR_H * ZBUF_ELEM);
-        memset(g_zbuf, 0, (size_t)SCR_W * SCR_H * ZBUF_ELEM);
-        of_cache_flush_range(g_zbuf, (uint32_t)((size_t)SCR_W * SCR_H * ZBUF_ELEM));
+        /* Whole 64-byte lines for the depth clear in the GPU's render cache.
+         * Room for the largest picture, so a change of size never allocates. */
+        const size_t zbytes = (size_t)MAX_W * MAX_H * ZBUF_ELEM;
+        g_zbuf = malloc(zbytes + 63);
+        g_zbuf = (uint16_t *)(((uintptr_t)g_zbuf + 63) & ~(uintptr_t)63);
+        memset(g_zbuf, 0, zbytes);
+        of_cache_flush_range(g_zbuf, (uint32_t)zbytes);
 
         g_draw_idx = of_video_acquire_next(-1, 0);
         g_draw_fb = (uint32_t)(uintptr_t)of_video_buffer_addr(g_draw_idx);
@@ -1128,7 +1163,7 @@ static int gpu_upload_texture_rgba16(const uint8_t *src, int width, int height) 
 
 static void gpu_set_sampler_parameters(int tile, bool linear, uint32_t cms,
                                        uint32_t cmt) {
-    (void)linear;   /* nearest sampling only (no bilinear) */
+    (void)linear;   /* the filter is one switch for the GPU: see gpu_route() */
     /* Capture the N64 wrap mode so emit_tri_state can drive the GPU's clamp
      * unit (non-pow2 / G_TX_CLAMP) and mirror addressing (G_TX_MIRROR). */
     struct GTex *t = g_cur_tex[tile & 1];
@@ -1344,7 +1379,7 @@ static void emit_tri_state(int textured) {
     of_gpu_tri_state_t st;
     memset(&st, 0, sizeof(st));
     st.fb_base       = g_draw_fb;
-    st.fb_major_step = FB_STRIDE * g_fb_bpp;   /* bytes per scanline */
+    st.fb_major_step = g_fb_row;               /* bytes per scanline */
     st.fb_minor_step = g_fb_bpp;               /* bytes per pixel */
     int skip_zero = g_cur_shader && (g_cur_shader->cc.opt_alpha ||
                                      g_cur_shader->cc.opt_texture_edge ||
@@ -1487,7 +1522,7 @@ static void emit_tri_state(int textured) {
     }
     if (st.z_mode != OF_GPU_PARAM_Z_NONE) {
         st.z_base = (uint32_t)(uintptr_t)g_zbuf;
-        st.z_major_step = SCR_W * ZBUF_ELEM;
+        st.z_major_step = Z_ROW;
         st.z_minor_step = ZBUF_ELEM;
     }
     st.clip_x0 = g_clip_x0; st.clip_x1 = g_clip_x1;
@@ -2509,7 +2544,7 @@ static void gpu_fill_rect(int x0, int y0, int x1, int y1, const uint8_t *rgba) {
         of_gpu_tri_state_t st;
         memset(&st, 0, sizeof(st));
         st.fb_base = g_draw_fb;
-        st.fb_major_step = FB_STRIDE * 2;
+        st.fb_major_step = g_fb_row;
         st.fb_minor_step = 2;
         st.tex_addr = g_white_addr;
         st.tex_width = 1;
@@ -2529,11 +2564,11 @@ static void gpu_fill_rect(int x0, int y0, int x1, int y1, const uint8_t *rgba) {
     } else {
         /* Preserve the fast clear for byte-uniform colors, including white. */
         uint8_t c = g_truecolor ? (uint8_t)color : rgb332(rgba[0], rgba[1], rgba[2]);
-        uint32_t addr = g_draw_fb +
-                        ((uint32_t)y0 * FB_STRIDE + (uint32_t)x0) * (uint32_t)g_fb_bpp;
+        uint32_t addr = g_draw_fb + (uint32_t)y0 * (uint32_t)g_fb_row +
+                        (uint32_t)x0 * (uint32_t)g_fb_bpp;
         of_gpu_clear_rect_strided(addr, (uint16_t)((x1 - x0) * g_fb_bpp),
                                   (uint16_t)(y1 - y0),
-                                  (uint16_t)(FB_STRIDE * g_fb_bpp), c);
+                                  (uint16_t)g_fb_row, c);
     }
 }
 
@@ -2623,6 +2658,110 @@ static void gpu_wait_flip_fence(uint32_t token) {
     }
 }
 
+static uint8_t cleared_bufs;             /* draw buffers with a clean start */
+static uint32_t g_z_clear_flags = OF_GPU_CLEAR_GPU_ONLY;
+
+/* Between two frames: nothing is drawn yet for the next one. Any size the OS
+ * accepts up to MAX_W x MAX_H; otherwise the old size stays. */
+static __attribute__((cold, noinline)) void gpu_set_size(int width, int height) {
+    const int old_w = SCR_W, old_h = SCR_H;
+
+    of_gpu_finish();
+    if (g_flip_pending) {
+        gpu_wait_flip_fence(g_flip_token);
+        g_draw_idx = of_video_acquire_next(g_draw_idx, g_flip_token);
+        g_flip_pending = 0;
+    }
+    of_video_wait_flip();
+    for (int attempt = 0; attempt < 2; attempt++) {
+        of_video_mode_t want, norm, cur;
+        memset(&want, 0, sizeof(want));
+        want.width = (uint16_t)(attempt ? old_w : width);
+        want.height = (uint16_t)(attempt ? old_h : height);
+        want.color_mode = OF_VIDEO_MODE_RGB565;
+        if (of_video_check_mode(&want, &norm) != 0 ||
+            norm.width != want.width || norm.height != want.height ||
+            of_video_set_mode(&norm) != 0)
+            continue;
+        of_video_get_mode(&cur);
+        if (cur.width != want.width || cur.height != want.height ||
+            cur.color_mode != OF_VIDEO_MODE_RGB565 || cur.stride < cur.width * 2)
+            continue;
+        g_scr_w = cur.width;
+        g_scr_h = cur.height;
+        g_fb_row = cur.stride;
+        break;
+    }
+    /* The render cache marks cleared lines instead of writing them. Its small
+     * form takes less than 256 rows of less than 1024 bytes; bits 22 and 24 of
+     * the status tell that the core also has the large form. */
+    g_z_clear_flags = OF_GPU_CLEAR_GPU_ONLY;
+#ifndef OF_PC
+    if ((SCR_H > 255 || Z_ROW > 1023) &&
+        (GPU_STATUS & ((1u << 22) | (1u << 24))) != ((1u << 22) | (1u << 24)))
+        g_z_clear_flags = 0;
+#endif
+    g_draw_idx = of_video_acquire_next(-1, 0);
+    g_draw_fb = (uint32_t)(uintptr_t)of_video_buffer_addr(g_draw_idx);
+    cleared_bufs = 0;
+    g_st_cache_valid = 0;
+    g_vc_vp_valid = 0;
+    gpu_material_changed();
+}
+
+/* Core Settings. The core keeps one word of the bridge (0xF7000010, "app id")
+ * in a register that reads 0 where the setting does not exist:
+ *   bits 1:0  picture size: 0 = 640x480, 1 = 400x300, 2 = 320x240
+ *   bit  4    texture filter off
+ * (The word at 0xF700000C, which other cores use, is not stored by os30.) */
+static uint32_t g_options;
+#ifndef SM64_OPTIONS
+#ifdef OF_PC
+#define SM64_OPTIONS 0u
+#else
+#define SM64_OPTIONS (*(volatile uint32_t *)0x40000068u)
+#endif
+#endif
+void gfx_gpu_poll_options(void) {
+    static const uint16_t sizes[4][2] = {
+        {640, 480}, {400, 300}, {BASE_W, BASE_H}, {BASE_W, BASE_H}
+    };
+    static uint32_t seen = ~0u, menu = ~0u, last = ~0u;
+    if (!g_has_gpu || !g_truecolor) return;
+    /* The register changes without a handshake: take a value seen twice. The
+     * buttons stay in effect until the menu entry changes. */
+    const uint32_t reg = SM64_OPTIONS & 0x13u;
+    if (menu == ~0u || (reg == seen && reg != menu))
+        g_options = menu = reg;
+    seen = reg;
+    const uint32_t now = g_options;
+    if (now == last) return;
+    last = now;                  /* a size that fails is not tried again */
+    const int filter = !(now & 0x10u);
+    if (filter != g_filter) {
+        of_gpu_finish();
+        g_filter = filter;
+        gpu_route(g_fast_tex_active);
+    }
+    const uint16_t *size = sizes[now & 3u];
+    if (size[0] != SCR_W || size[1] != SCR_H)
+        gpu_set_size(size[0], size[1]);
+}
+
+void gfx_gpu_next_size(void) {
+    const uint32_t size = (g_options & 3u) >= 2u ? 0u : (g_options & 3u) + 1u;
+    g_options = (g_options & ~3u) | size;
+}
+
+void gfx_gpu_toggle_filter(void) {
+    g_options ^= 0x10u;
+}
+
+void gfx_gpu_get_size(uint32_t *width, uint32_t *height) {
+    *width = (uint32_t)SCR_W;
+    *height = (uint32_t)SCR_H;
+}
+
 static void gpu_start_frame(void) {
     if (!g_has_gpu) return;
     /* Deferred flip-acquire.  gfx_gpu_present() submits the flip and returns
@@ -2675,14 +2814,14 @@ static void gpu_start_frame(void) {
 #define GFX_GPU_CLEAR_COLOR 0
 #endif
     SM64_PERF_SCOPE(SM64_PERF_SEND);
-    static uint8_t cleared_bufs;
     if (GFX_GPU_CLEAR_COLOR || !(cleared_bufs & (1u << (g_draw_idx & 7)))) {
         cleared_bufs |= (uint8_t)(1u << (g_draw_idx & 7));
         of_gpu_clear_rect_strided(g_draw_fb, (uint16_t)(SCR_W * g_fb_bpp), SCR_H,
-                                  (uint16_t)(FB_STRIDE * g_fb_bpp), 0);
+                                  (uint16_t)g_fb_row, 0);
     }
-    of_gpu_clear_rect_strided((uint32_t)(uintptr_t)g_zbuf,
-                              SCR_W * ZBUF_ELEM, SCR_H, SCR_W * ZBUF_ELEM, 0);
+    of_gpu_clear_rect_flags((uint32_t)(uintptr_t)g_zbuf,
+                            (uint16_t)Z_ROW, (uint16_t)SCR_H, (uint16_t)Z_ROW,
+                            g_z_clear_flags);
     /* Let the GPU clear both surfaces while the CPU processes vertices. */
     of_gpu_kick_now();
 }
@@ -2693,7 +2832,8 @@ static void gpu_finish_render(void) { }
 static void gpu_shutdown(void) {
     if (g_has_gpu) {
         of_gpu_shutdown(); /* drains all draws before restoring route */
-        _of_gpu_route_fast_tex(0);
+        g_filter = 0;
+        gpu_route(0);
         g_fast_tex_active = 0;
     }
     while (g_extra_shaders) {

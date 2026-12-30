@@ -27,6 +27,13 @@ void gfx_gpu_boot(void);
  * buffer (triple-buffered).  Called from the WM swap_buffers hook. */
 void gfx_gpu_present(void);
 
+/* Picture size and texture filter from the Core Settings menu.  Called from
+ * the WM event hook, before a frame reads the size. */
+void gfx_gpu_poll_options(void);
+void gfx_gpu_next_size(void);
+void gfx_gpu_toggle_filter(void);
+void gfx_gpu_get_size(uint32_t *width, uint32_t *height);
+
 /* ---- GPU vertex-cache fast path (0x56 LOAD_VERT_CLIP + 0x54 DRAW_INDEXED_TRI)
  *
  * gfx_pc.c owns vertex IDENTITY (the G_VTX slot index dies before buf_vbo), so

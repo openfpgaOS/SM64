@@ -1,0 +1,1884 @@
+# Places of the functions that run in play, offset from the start of .text, for the 64 KB instruction cache of the
+# Pocket (os30) and the 32 KB one of MiSTer. See README.txt.
+render_text_labels 0x80
+note_set_vel_pan_reverb 0x440
+bhv_fish_group_loop 0x6c0
+alloc_only_pool_alloc 0x740
+create_shadow_below_xyz 0x800
+print_hud_lut_string
+bhv_fish_loop 0x1200
+make_vertex 0x1300
+bhv_koopa_init
+guRotate 0x1480
+bhv_openable_grill_loop 0x15c0
+bhv_flamethrower_loop
+round_float 0x1840
+lll_octagonal_mesh_move
+seq_channel_layer_process_script 0x1a40
+stop_and_set_height_to_floor 0x2440
+obj_translate_xyz_random 0x24c0
+gfx_gpu_vtx_cache_begin 0x2540
+bhv_lll_sinking_rock_block_loop
+gfx_push_triangle.constprop.0.isra.0 0x2800
+random_float 0x3300
+d_makeobj
+update_game_sound 0x3600
+guScale 0x4480
+envfx_update_bubble_particles 0x4540
+import_texture 0x4980
+render_dialog_box_type 0x4e80
+mul_rare 0x5080
+bhv_haunted_chair_loop
+reclaim_notes 0x5400
+envfx_update_snow 0x5540
+gpu_draw_triangles 0x5a40
+level_script_execute 0x7fc0
+bhv_white_puff_exploding_loop 0x8100
+calc_y_to_curr_floor 0x8240
+geo_update_animation_frame 0x83c0
+init_note_free_list
+guMtxIdentF 0x85c0
+lvl_update_obj_and_load_file_selected
+cur_obj_scale 0x86c0
+load_alias_copy.constprop.0 0x8780
+geo_process_node_and_siblings 0x8900
+process_level_music_dynamics 0x9e00
+save_file_move_cap_to_default_location
+osGetTime 0xa4c0
+act_freefall 0xa540
+offset_rotated
+__muldf3 0xa6c0
+determine_knockback_action
+act_spawn_no_spin_airborne 0xaa00
+cur_obj_start_cam_event
+mtx4_billboard 0xab40
+set_camera_mode_radial 0xad00
+controller_of_read 0xadc0
+mario_set_forward_vel 0xb040
+update_behind_mario_camera 0xb0c0
+load_object_surfaces 0xb640
+bhv_white_puff_2_loop 0xbe40
+gfx_sp_vertex 0xbec0
+bhv_lll_floating_wood_bridge_loop
+create_shadow_player 0xcb00
+bhv_merry_go_round_loop
+geo_movtex_draw_nocolor 0xd500
+is_anim_past_frame 0xd6c0
+update_sliding 0xd780
+bhv_toad_message_loop 0xd9c0
+bhv_bubba_loop
+bub_spawner_act_0 0xdf00
+get_mario_spawn_type
+process_sequences 0xe0c0
+sequence_player_process_sequence 0xe140
+create_dl_translation_matrix 0xe840
+obj_scale_xyz 0xe940
+bhv_particle_init 0xe9c0
+vec3s_copy 0xea80
+create_sound_spawner
+update_default_camera 0xeb80
+bhv_purple_switch_loop 0xf640
+mario_execute_submerged_action 0xf800
+func_8019F318
+create_dl_scale_matrix 0x11200
+vec3f_normalize 0x11340
+stop_other_paintings
+try_do_mario_debug_object_spawn 0x11480
+handle_special_dialog_text 0x11580
+create_shadow_square
+gpu_load_shader 0x11880
+painting_generate_mesh
+mtx4_rotate_zxy_and_translate 0x11a80
+geo_mario_rotate_wing_cap_wings
+gfx_gpu_vtx_cache_tri 0x11dc0
+bhv_menu_button_manager_init
+bhv_1up_hidden_trigger_loop 0x12a00
+sprint_obj_id
+mode_radial_camera 0x12cc0
+rotate_camera_around_walls 0x137c0
+__adddf3 0x13ec0
+spawn_coin_in_formation
+mtx4_to_mtx 0x14340
+try_allocate_object
+adsr_update 0x14500
+act_butt_slide 0x147c0
+note_set_frequency 0x14880
+bhv_breakable_box_loop 0x14900
+set_mario_initial_action
+import_texture_ia16 0x14b00
+lakitu_zoom
+clear_dynamic_surfaces 0x14e80
+render_screen_transition 0x14fc0
+render_hud_small_tex_lut 0x15040
+of_voice_sync 0x151c0
+audio_init
+rotate_triangle_vertices 0x15f40
+bhv_bbh_tilting_trap_platform_loop
+vec3f_set 0x16240
+bhv_tank_fish_group_loop 0x162c0
+libc.a:memcpy.o(.text.memcpy) 0x163c0
+enable_background_sound
+try_to_spawn_object 0x16880
+bhv_water_waves_init 0x16980
+convert_gd_verts_to_Vtx
+sequence_player_process_sound 0x16ac0
+bhv_chain_chomp_update 0x16cc0
+bhv_goomba_triplet_spawner_update 0x17640
+fish_group_act_move 0x177c0
+interact_coin
+stationary_slow_down 0x17a80
+libc.a:malloc.o(.text.alloc_slot) 0x17c00
+level_cmd_set_music
+random_f32_around_zero 0x18480
+save_main_menu_data
+sequence_channel_process_script 0x18600
+add_rare
+small_penguin_free_actions 0x19200
+d_attach_to
+mtxf_to_mtx 0x19480
+find_water_level 0x19540
+bhv_scuttlebug_loop
+bhv_waterfall_sound_loop 0x19a80
+libgcc.a:_umoddi3.o(.text) 0x19b00
+common_swimming_step 0x19e40
+obj_check_attacks 0x1a000
+main_func 0x1a140
+create_shadow_circle_9_verts 0x1a280
+move_particle
+check_death_barrier 0x1aa00
+bhv_big_bully_with_minions_loop
+geo_set_animation_globals 0x1acc0
+seq_channel_layer_note_decay 0x1ae00
+geo_mirror_mario_backface_culling 0x1af80
+save_file_is_cannon_unlocked 0x1b040
+perform_water_step 0x1b0c0
+check_water_jump 0x1b600
+geo_movtex_draw_water_regions 0x1b700
+mtx4_rotate_xyz_and_translate 0x1c140
+interact_pole 0x1c3c0
+bowser_fight_intro_dialog
+bhv_bird_update 0x1c580
+check_collision_in_list 0x1c840
+bhv_treasure_chest_top_loop 0x1cb00
+set_camera_mode
+find_wall_collisions_from_list 0x1cf40
+init_mario
+bhv_sound_spawner_init 0x1d540
+set_sound_mode
+gfx_gpu_vtx_cache_batch 0x1d640
+set_camera_shake_from_point 0x1e580
+cutscene_exit_to_castle_grounds_focus_mario 0x1e7c0
+render_dialog_entries 0x1e900
+libc.a:aligned_alloc.o(.text.aligned_alloc) 0x1ec80
+load_patchable_table 0x1ef00
+apply_vertical_wind 0x1efc0
+gpu_tex_alloc 0x1f100
+gfx_cpu_submit_pending 0x1f300
+bhv_lll_rotating_hexagonal_ring_loop
+bhv_cmd_end_loop 0x1f4c0
+update_objects 0x1f580
+bhv_hidden_star_loop 0x1fd80
+gpu_select_texture 0x1fe40
+small_penguin_act_0 0x1fec0
+bhv_fly_guy_update 0x20040
+get_bank_or_seq 0x20800
+cur_obj_disable_rendering 0x20940
+init_shadow 0x20a00
+koopa_check_run_from_mario.isra.0
+play_cutscene 0x20d00
+obj_build_transform_relative_to_parent
+bhv_coin_formation_spawn_loop 0x21240
+act_special_death_exit
+segmented_to_virtual 0x21480
+render_multi_text_string_lines 0x214c0
+gfx_pick_combiner 0x21680
+note_pool_clear 0x21b40
+painting_update_ripple_state
+cur_obj_become_tangible 0x21e00
+cutscene_quicksand_death_start
+gfx_gpu_cram_vertex_source 0x21f00
+cutscene_bowser_arena_set_focus
+libc.a:floorf.o(.text.floorf) 0x221c0
+obj_scale_random 0x22280
+render_hud_timer 0x22300
+gfx_gpu_draw_direct_records 0x22500
+get_additive_y_vel_for_jumps 0x24140
+cutscene_bowser_arena
+gfx_lookup_or_create_shader_program 0x243c0
+dl_transition_color
+bhv_door_loop 0x245c0
+sequence_player_disable
+act_stop_crouching 0x24840
+gpu_unload_shader 0x24940
+gd_trig_cosf
+bhv_cmd_delay_var 0x24b00
+chk_shapegen
+check_amp_attack 0x24f40
+envfx_update_snow_normal 0x25000
+bhv_book_switch_loop
+guLookAtReflect 0x25580
+set_mario_animation 0x25840
+bhv_dust_smoke_loop
+handle_controller_cursor_input
+d_set_parm_ptr
+bhv_pyramid_pillar_touch_detector_loop
+bhv_treasure_chest_bottom_init
+make_joint_withshape
+bhv_yoshi_init
+bhv_big_bully_init
+geo_painting_update
+play_mode_change_level
+set_Vtx_norm_buf_2
+cutscene_exit_painting
+cutscene_exit_to_castle_grounds_end
+pan_camera
+bhv_water_splash_spawn_droplets
+detect_object_collisions 0x26280
+scale_along_line
+trigger_obj_dialog_when_facing 0x27640
+bhv_sushi_shark_loop 0x277c0
+libc.a:__init_tls.o(.text.static_init_tls)
+geo_switch_mario_hand_grab_pos 0x27b00
+geo_add_child 0x27c00
+bhv_castle_floor_trap_init
+note_vibrato_update 0x27d40
+geo_append_display_list 0x27e80
+tilt_body_butt_slide 0x27fc0
+bhv_circling_amp_loop 0x28080
+bhv_recovery_heart_loop 0x28240
+set_pitch_shake_from_point
+print_debug_top_down_objectinfo 0x28480
+func_80182A08
+find_floor_height_and_data 0x28700
+profiler_log_thread5_time 0x28780
+get_instrument 0x28840
+load_tex_transition_vertex 0x28980
+make_animator
+find_ceil 0x28c00
+interact_warp
+bhv_sliding_plat_2_loop
+push_mario_out_of_object
+bhv_black_smoke_mario_loop
+apply_to_obj_types_in_group
+bowser_set_anim_slow_gait
+bhv_mario_update 0x29540
+gd_mult_mat4f
+determine_interaction
+alloc_display_list 0x29ac0
+bhv_1up_sliding_loop 0x29b40
+process_notes 0x29c40
+spawn_mist_particles_with_sound
+geo_camera_fov 0x29fc0
+gd_trig_sinf
+initiate_painting_warp.part.0 0x2a500
+func_8017F054
+cur_obj_find_nearest_object_with_behavior 0x2acc0
+get_vibrato_freq_scale 0x2adc0
+audio_of_play 0x2af80
+camera_approach_f32_symmetric_bool 0x2b000
+play_mode_normal 0x2b0c0
+render_fade_transition_from_color
+transform_object_vertices 0x2b640
+func_8031E16C 0x2b840
+act_death_exit
+get_clock_difference 0x2c3c0
+gpu_fill_rect 0x2c440
+level_trigger_warp
+obj_mark_for_deletion 0x2e2c0
+gpu_tex_derived 0x2e380
+cur_obj_follow_path
+bhv_mr_blizzard_update 0x2eb80
+offset_yaw_outward_radial
+render_dialog_string_color 0x2f580
+bhv_blue_coin_switch_loop 0x2f680
+bhv_cmd_call 0x2f840
+load_area_terrain
+bhv_red_coin_loop 0x2fb40
+update_air_with_turn
+vec3s_set 0x2fd80
+print_displaying_credits_entry 0x2fe00
+cur_obj_move_using_vel_and_gravity 0x30040
+update_slide_camera 0x30140
+print_menu_generic_string
+seq_channel_set_layer 0x30800
+save_file_get_star_flags 0x30900
+print_generic_string
+libc.a:malloc.o(.text.__malloc_allzerop) 0x30d00
+gfx_vc_try_push.constprop.0 0x30e80
+mtx4_scale_vec3f 0x31c80
+bubba_act_0
+bhv_treasure_chest_bottom_loop 0x31fc0
+gd_sfx_played
+init_skybox_display_list 0x32200
+predecode_decode_sample.isra.0
+cur_obj_mario_far_away 0x32cc0
+render_hud 0x32d80
+set_camera_height
+bhv_birds_sound_loop 0x33640
+emit_tri_state 0x336c0
+get_area_terrain_size
+bhv_butterfly_loop 0x34600
+init_sample_dma_buffers
+bhv_ground_snow_init 0x34b00
+obj_handle_attacks
+bhv_rolling_log_loop
+libc.a:lite_malloc.o(.text.default_malloc) 0x34f40
+gd_play_sfx
+obj_set_hitbox 0x35000
+bhv_platform_on_track_update 0x35100
+bhv_yellow_coin_loop 0x356c0
+update_sliding_angle 0x35780
+libc.a:__rem_pio2_large.o(.text.__rem_pio2_large)
+lvl_init_or_update 0x36300
+bhv_goomba_update 0x36400
+libc.a:mmap.o(.text.__mmap) 0x36c80
+perform_air_step 0x36d40
+set_view_update_camera
+vec3f_copy 0x37240
+init_mario_after_warp
+gpu_set_scissor 0x37580
+bhv_hidden_blue_coin_loop 0x37640
+mem_pool_alloc 0x37780
+bhv_cmd_add_float 0x37840
+handle_dialog_text_and_pages 0x378c0
+gd_enddlsplist
+set_mario_y_vel_based_on_fspeed 0x38040
+mtxf_align_terrain_triangle 0x38140
+seq_and_bank_pool_init
+set_instrument 0x38840
+gdm_gettestdl
+gd_rot_mat_about_vec
+gpu_fast_tex_upload 0x38d00
+obj_build_transform_from_pos_and_angle 0x38dc0
+libc.a:malloc.o(.text.__malloc_alloc_meta) 0x38e80
+session_pools_init
+create_dl_rotation_matrix 0x39540
+geo_switch_anim_state 0x39640
+make_weight
+evaluate_cubic_spline
+save_file_get_total_star_count 0x39b00
+libc.a:free.o(.text.nontrivial_free)
+envfx_update_particles 0x39fc0
+bhv_mr_i_loop
+bhv_1up_hidden_loop 0x3a200
+d_get_init_pos
+spawn_object_abs_with_rot
+preload_sequence
+run_press_start_demo_timer
+addto_groupfirst
+nop_update_water_camera
+group_contains_obj
+gd_clamp_f32
+reset_dialog_render_state
+empty_mem_block
+reset_red_coins_collected
+random_vec3s
+cutscene_non_painting_death_override_offset
+store_lakitu_cam_info_for_c_up
+proc_view_movement
+libc.a:setvbuf.o(.text.setvbuf)
+d_get_att_objgroup
+move_particles_in_grp
+_gpu_flush_cmd_stream 0x3ad80
+create_shadow_rectangle 0x3b180
+animate_mario_head_normal
+bhv_water_mist_2_loop 0x3b680
+f32_find_wall_collision 0x3b740
+print_text 0x3b880
+osViSwapBuffer 0x3b9c0
+perform_ground_step 0x3ba00
+bhv_cmd_spawn_child 0x3bc80
+geo_remove_child 0x3bd40
+create_object 0x3bdc0
+act_decelerating 0x3c080
+func_803200E4
+resolve_and_return_wall_collisions 0x3c400
+lvl_init_menu_values_and_cursor_pos
+hidden_breakable_box_actions 0x3c600
+sequence_player_disable_channels
+bhv_cannon_base_loop 0x3cb00
+parse_p1_controller
+act_braking 0x3d000
+apply_slope_accel 0x3d100
+patch_audio_bank
+osRecvMesg 0x3d580
+bhv_lll_sinking_rectangular_platform_loop
+cur_obj_call_action_function 0x3d6c0
+set_mario_action 0x3d740
+libc.a:__lock.o(.text.__lock)
+libc.a:wcrtomb.o(.text.wcrtomb)
+bhv_ferris_wheel_platform_update
+interact_grabbable
+libc.a:vfprintf.o(.text.pop_arg)
+bhv_bub_spawner_loop 0x3e300
+bhv_sushi_shark_collision_loop 0x3e380
+radial_camera_move 0x3e400
+fish_group_act_rotation 0x3e900
+bhv_thi_huge_island_top_loop
+mario_execute_stationary_action 0x3eb80
+mat4_to_mtx4 0x3ee80
+set_jump_from_landing 0x3efc0
+temporary_pools_init
+area_get_warp_node
+clam_act_0 0x3f640
+render_fade_transition_into_color
+update_swimming_yaw 0x3f7c0
+coffin_act_idle
+get_painting_warp_node 0x3fb40
+bhv_door_init
+cur_obj_is_mario_ground_pounding_platform 0x3fd80
+libc.a:free.o(.text.free) 0x3fe00
+bhv_lll_bowser_puzzle_piece_move_left
+bhv_floor_trap_in_castle_loop 0x3fec0
+gfx_clip_triangle.constprop.0 0x3ff40
+yoshi_idle_loop
+envfx_update_whirlpool 0x40880
+func_8017BD20
+obj_orient_graph 0x40d00
+obj_update_blinking 0x40dc0
+move_animator
+libc.a:free.o(.text.__libc_free) 0x41540
+cur_obj_hide 0x41640
+set_camera_shake_from_hit
+cur_obj_enable_rendering_if_mario_in_room 0x41b00
+obj_set_gfx_pos_from_pos 0x41c00
+addto_group
+get_sound_dynamics 0x41fc0
+add_to_stacktrace
+do_cutscene_handler 0x42200
+gdm_init
+d_set_skinshape
+d_attach_joint_to_net
+bhv_menu_button_init
+beh_yellow_background_menu_init
+init_note_lists
+clear_object_lists
+play_painting_eject_sound
+set_background_music
+libc.a:__stdout_write.o(.text.__stdout_write)
+restart_timer
+create_camera
+clear_cutscene_vars
+cutscene_non_painting_death
+bhv_checkerboard_platform_init
+cutscene_bowser_arena_pan_left
+cutscene_bowser_area_shake_fov
+bit_shift_left
+gd_normalize_vec3f
+draw_group
+common_slide_action_with_jump 0x42d80
+find_poison_gas_level 0x42e40
+bhv_tuxies_mother_loop 0x43080
+cur_obj_set_hitbox_and_die_if_attacked 0x43140
+find_vector_perpendicular_to_plane 0x432c0
+slide_bonk 0x43380
+gd_mat4f_lookat
+random_u16 0x436c0
+update_lakitu 0x43780
+alloc_note 0x43f40
+reduce_by_dist_from_camera
+find_wall_collisions 0x44440
+write_eeprom_data.isra.0
+bhv_bubble_cannon_barrel_loop 0x44600
+bhv_pokey_update
+bhv_hidden_object_loop 0x44b00
+alloc_bank_or_seq
+geo_switch_tuxie_mother_eyes 0x45000
+geo_obj_init_animation 0x450c0
+tuxies_mother_act_0 0x45180
+gd_put_sprite
+d_link_with_ptr
+note_init_volume 0x456c0
+begin_braking_action 0x45740
+common_air_action_step 0x45800
+libc.a:vfprintf.o(.text.printf_core)
+find_floor 0x46400
+envfx_update_snowflake_count 0x46780
+create_gddl_for_shapes
+bhv_cmd_set_int 0x46900
+libgcc.a:extenddftf2.o(.text)
+bhv_snowmans_head_loop 0x46b80
+libc.a:malloc.o(.text.__libc_malloc_impl) 0x46d00
+check_main_menu_clicked_buttons
+alloc_note_from_decaying 0x47640
+display_painting_not_rippling
+render_dl_power_meter 0x477c0
+Proc8017A980
+adjust_sound_for_speed 0x47b40
+gd_init
+bhv_large_fish_group_loop 0x47f00
+big_bully_spawn_minion
+act_jump_land_stop 0x48040
+play_sound_and_spawn_particles 0x480c0
+anim_and_audio_for_walk 0x481c0
+alloc_animdata
+mario_execute_cutscene_action 0x488c0
+cur_obj_resolve_wall_collisions 0x49fc0
+geo_obj_init_spawninfo
+bhv_cannon_closed_loop 0x4a200
+play_mario_landing_sound_once 0x4a300
+gd_set_identity_mat4
+update_view_and_dl
+start_view_dl
+make_link_to_obj
+make_vtx_link
+move_group_members
+make_face_with_colour
+d_set_material
+d_map_vertices
+osAiSetFrequency
+osCreateMesgQueue
+reset_weight
+reset_dynlist
+register_light
+libc.a:abort.o(.text.abort)
+d_copystr_to_idbuf
+d_get_rot_mtx_ptr
+create_shape_gddl
+bhv_cmd_call_native
+chain_segment_init
+mode_behind_mario 0x4adc0
+act_walking 0x4af40
+haunted_chair_act_0
+bhv_cmd_set_random_int 0x4b6c0
+object_step 0x4b780
+cur_obj_move_standard 0x4bdc0
+should_begin_sliding 0x4c080
+bhv_fire_piranha_plant_update
+set_object_visibility 0x4c600
+gfx_cpu_indexed_run 0x4c6c0
+gd_vblank
+init_mario_from_save_file
+gd_startdisplist
+act_crouching
+d_set_init_pos
+d_set_rel_pos
+d_add_net_with_subgroup
+level_control_timer
+bhv_checkerboard_platform_loop 0x4e400
+water_bomb_cannon_act_0 0x4e600
+fish_act_respawn 0x4e700
+movtex_make_quad_vertex 0x4e7c0
+klepto_circle_target
+bhv_small_penguin_loop 0x4eb80
+calc_tex_transition_time 0x4ec80
+cur_obj_spawn_particles 0x4ed40
+of_gpu_set_object_state.constprop.0 0x4ee80
+gfx_draw_rectangle 0x4ef80
+proc_dynlist
+obj_apply_scale_to_matrix 0x50d00
+bhv_koopa_update
+print_debug_top_down_mapinfo
+bhv_treasure_chest_loop 0x51580
+bhv_cannon_barrel_loop 0x51640
+update_view
+bhv_castle_floor_trap_loop 0x51b00
+radial_camera_input
+gd_rot_2d_vec
+fish_act_spawn 0x51fc0
+sequence_channel_init
+func_8031E0E4 0x52200
+bhv_cmd_begin_loop 0x522c0
+cur_obj_wait_then_blink
+cur_obj_if_hit_wall_bounce_away
+lvl_intro_update
+func_8019BD0C
+approach_f32_signed
+imout
+cur_obj_progress_direction_table
+d_get_idn_mtx_ptr
+d_get_matrix_ptr
+d_link_with
+add_mat4_load_to_dl
+d_end_net_subgroup
+libc.a:__stdio_exit.o(.text.close_file)
+func_8019373C
+gd_malloc_perm
+gd_malloc
+func_8017BCB0
+alloc_displaylist
+of_runtime_init
+__floatsidf
+pop_gddl_stash
+try_print_debug_mario_object_info 0x52dc0
+bhv_bobomb_buddy_loop 0x52f00
+next_lakitu_state 0x530c0
+Proc8018E520
+func_8031DFE8 0x53700
+cur_obj_set_pos_to_home 0x53800
+cur_obj_update_floor_and_walls 0x538c0
+gpu_set_zmode_decal 0x53b40
+dist_between_objects 0x53b80
+stub_mario_step_1 0x53c00
+camera_course_processing 0x53c40
+persistent_pools_init
+load_object_collision_model 0x54700
+draw_shape
+set_swimming_at_surface_particles 0x54b00
+bhv_enemy_lakitu_update
+launch_mario_until_land 0x55000
+guOrtho 0x55080
+bhv_1up_interact 0x55200
+bhv_menu_button_loop
+cur_obj_play_sound_1 0x556c0
+get_sound_reverb 0x55780
+gd_add_to_heap
+level_cmd_set_terrain_type
+level_cmd_38
+level_cmd_load_model_from_geo
+libgcc.a:_clzsi2.o(.text)
+level_cmd_load_model_from_dl
+level_cmd_loop_begin
+level_cmd_jump_and_link
+level_cmd_init_mario
+osPiStartDma
+level_cmd_set_blackout
+bhv_seaweed_init
+main_pool_pop_state
+level_cmd_unload_area
+geo_try_process_children
+clear_mario_platform
+act_double_jump_land_stop
+into_free_memblock
+level_cmd_load_mio0
+bhv_chain_chomp_gate_init
+act_freefall_land_stop
+check_wall_kick
+bhv_1up_common_init
+d_set_matgroup
+obj_set_parent_relative_pos
+obj_copy_scale
+obj_scale
+cur_obj_reflect_move_angle_off_wall
+cur_obj_lateral_dist_to_home
+cur_obj_enable_rendering
+cur_obj_update_floor_height
+level_cmd_load_raw
+obj_has_behavior
+mario_process_interactions 0x56400
+bhv_intro_scene_loop 0x565c0
+bhv_menu_button_manager_loop
+check_common_stationary_cancels 0x56b80
+vec3f_get_dist_and_angle 0x56c40
+collide_with_walls 0x57000
+load_mario_head
+bhv_bob_pit_bowling_ball_loop 0x57640
+init_graph_node_display_list
+update_swimming_speed 0x577c0
+load_static_surfaces
+check_common_landing_cancels 0x58140
+find_floor_slope 0x581c0
+mario_update_windy_ground 0x582c0
+act_crawling
+rolling_log_roll_log
+update_cursor
+render_textured_transition 0x588c0
+bhv_triplet_butterfly_update 0x58d40
+save_file_load_all
+guTranslate 0x59580
+setup_stars
+gd_setproperty
+mtxf_mul
+cur_obj_nearest_object_with_behavior 0x59b00
+bhv_tilting_inverted_pyramid_loop
+spawn_macro_objects
+mtx4_to_mat4 0x59fc0
+bhv_hidden_star_init
+set_segment_base_addr 0x5a200
+cur_obj_update_floor_height_and_get_floor
+cur_obj_dist_to_nearest_object_with_behavior
+gd_sfx_to_play
+gd_copy_p1_contpad
+obj_set_collision_data
+level_cmd_call
+cur_obj_init_animation
+cur_obj_check_anim_frame_in_range
+set_cur_dynobj
+cur_obj_set_behavior
+level_cmd_set_menu_music
+bhv_animates_on_floor_switch_press_init
+level_cmd_load_mio0_texture
+bhv_castle_cannon_grate_init
+set_yoshi_as_not_dead
+alloc_only_pool_resize
+play_mario_heavy_landing_sound
+play_mario_heavy_landing_sound_once
+level_cmd_begin_area
+level_cmd_load_and_execute
+check_common_object_cancels
+level_cmd_set_register
+gd_malloc_temp
+level_cmd_load_to_fixed_address
+play_sound_if_no_flag
+bully_check_mario_collision
+bhv_castle_flag_init
+koopa_shelled_act_stopped
+get_alloc_mem_amt
+gd_free
+branch_to_gddl
+gd_get_ostime
+set_active_view
+gd_shading
+set_gd_mtx_parameters
+func_801913C0
+reset_gadgets_in_grp
+mem_pool_init
+cur_obj_move_using_fvel_and_gravity 0x5adc0
+libc.a:sinf.o(.text.sinf) 0x5aec0
+cur_obj_update 0x5b0c0
+gfx_sp_tri1 0x5b3c0
+note_vibrato_init 0x5c000
+obj_angle_to_object 0x5c100
+level_cmd_load_mario_head
+fish_group_act_animate
+eval_script_op
+bowser_act_intro_walk
+make_shape
+boo_should_be_stopped
+bhv_init_room
+gd_make_vertex
+level_cmd_set_terrain_data
+bowling_ball_set_waypoints
+bhv_toad_message_init
+bhv_cmd_set_obj_physics
+init_graph_node_object
+bhv_clam_loop 0x5cb00
+intro_backdrop_one_image
+make_view
+common_ground_knockback_action
+gpu_tex_slot_begin 0x5d040
+beh_yellow_background_menu_loop
+mario_floor_is_slippery 0x5d1c0
+setup_view_buffers
+func_801A0070
+bhv_exclamation_box_loop 0x5d6c0
+obj_copy_pos_and_angle 0x5d780
+cur_obj_push_mario_away 0x5d840
+libc.a:vsnprintf.o(.text.vsnprintf)
+__floatunsidf
+gfx_init
+audio_dma_copy_immediate
+audio_of_init
+set_skin_weight
+make_light
+make_material
+alloc_surface_pools
+act_disappeared
+cur_obj_unhide
+act_soft_bonk
+bhv_bobomb_buddy_init
+unload_area
+osEepromProbe
+d_attachto_dynid
+border_active_view
+d_set_rotation
+act_spawn_spin_landing
+func_801A4848
+load_area
+func_80181760
+push_or_sidle_wall 0x5e400
+camera_approach_s16_symmetric_bool 0x5e580
+painting_ripple_x
+libc.a:memcmp.o(.text.memcmp) 0x5e700
+geo_exec_inside_castle_light 0x5e740
+chuckya_act_0
+pos_from_orbit 0x5eb80
+mtx4_mul 0x5ec40
+mario_floor_is_slope 0x5eec0
+play_menu_sounds
+act_butt_slide_air
+boo_should_be_active
+update_hud_values
+bhv_water_level_pillar_loop
+spawn_object_with_scale 0x5f640
+bhv_breakable_box_small_init
+bhv_sparkle_spawn_loop 0x5f7c0
+envfx_bubbles_update_switch 0x5f880
+setup_game_memory
+get_shadow_height_solidity
+treat_far_home_as_mario
+bhv_lll_bowser_puzzle_piece_move
+set_mario_npc_dialog
+play_dialog_sound
+bhv_squarish_path_moving_loop
+libc.a:__stdio_write.o(.text.__stdio_write)
+update_outward_radial_camera
+stash_current_gddl
+common_slide_action 0x60180
+make_object
+update_fixed_camera 0x608c0
+add_to_dynobj_list
+create_skybox_facing_camera 0x60d40
+bhv_fire_spitter_update
+geo_fade_transition
+mario_execute_object_action
+libc.a:fflush.o(.text.fflush)
+libgcc.a:fixtfsi.o(.text)
+lll_octagonal_mesh_find_y_offset
+cur_obj_has_behavior 0x61580
+update_moving_texture_offset 0x61600
+reset_camera
+apply_obj_draw_fn
+bhv_star_door_loop_2 0x61b00
+opened_cannon_act_0 0x61bc0
+sound_init
+reset_debug_objectinfo 0x61fc0
+load_alias_vertex 0x620c0
+bhv_lll_moving_octagonal_mesh_platform_loop
+painting_update_floors
+gpu_fast_tex_init
+bhv_mips_init
+level_cmd_create_painting_warp_node
+print_menu_cursor
+gd_mat4f_det
+lvl_set_current_level
+bhv_pole_base_loop 0x62dc0
+geo_switch_mario_cap_on_off 0x62e80
+bhv_chain_chomp_chain_part_update 0x63000
+movtex_gen_list 0x630c0
+bhv_star_door_loop 0x63340
+drawscene
+gpu_new_texture 0x63700
+cur_obj_apply_drag_xz 0x63780
+func_803206F8 0x63900
+update_camera 0x63a80
+func_801A086C
+import_texture_ia4 0x64b40
+make_group_of_type
+libc.a:calloc.o(.text.calloc) 0x65040
+obj_spawn_loot_yellow_coins
+gpu_shader_get_info 0x651c0
+is_surf_within_bounding_box
+boo_act_0
+bhv_goomba_init
+bhv_cmd_break 0x656c0
+set_light_id
+mario_execute_airborne_action 0x657c0
+check_fall_damage
+play_sequence
+spawn_macro_abs_yrot_param1
+libgcc.a:floatunsitf.o(.text)
+clear_areas
+null_obj_lists
+bobomb_check_interactions
+bhv_sliding_plat_2_init
+big_boo_act_1
+rotate_in_xz
+bhv_spindrift_loop 0x66400
+bhv_cmd_add_int 0x66580
+surface_type_modes 0x66600
+d_start_group
+play_mode_change_area 0x66740
+bhv_bowling_ball_loop
+gdm_setup
+print_debug_bottom_up 0x66b80
+create_transformation_from_matrices 0x66c00
+mario_update_moving_sand 0x66e80
+gfx_run_dl 0x66f40
+spawn_object_relative
+update_air_without_turn 0x688c0
+cutscene_goto_cvar_pos
+check_read_sign 0x68d40
+find_mario_floor_and_ceil
+bully_step
+d_set_parm_f
+boo_oscillate
+elevator_act_0
+d_set_scale
+bhv_bowser_tail_anchor_loop
+mode_fixed_camera 0x69580
+act_spawn_no_spin_landing 0x69600
+sequence_channel_disable
+water_level_pillar_undrained
+painting_ripple_image
+level_cmd_end_area
+bhv_coin_sparkles_loop 0x69b80
+make_vtx_if_new
+clear_frame_buffer
+geo_mario_tilt_torso 0x69fc0
+func_803210D4
+send_display_list 0x6a200
+virtual_to_segmented
+obj_set_angle
+d_set_diffuse
+d_set_ambient
+level_cmd_free_level_pool
+level_cmd_set_transition
+cur_obj_extend_animation_if_at_end
+level_cmd_exit_and_execute
+disable_warp_checkpoint
+bhv_whirlpool_init
+bhv_cmd_break_unused
+stopping_step
+mario_facing_downhill
+pop_mtx_gddl
+wall_painting_proximity_rippling
+mario_is_in_air_action
+bhv_red_coin_star_marker_init
+obj_set_dist_from_home
+bhv_coffin_loop
+of_voice_init
+cc_val_rgb
+bhv_cmd_hide
+read_vec3s_to_vec3f
+random_sign
+bhv_cmd_spawn_water_droplet
+update_mario_platform 0x6adc0
+mtxf_rotate_xy 0x6ae80
+cur_obj_move_y 0x6af40
+bhv_cmd_set_random_float 0x6b200
+initiate_delayed_warp.part.0
+libc.a:__fdopen.o(.text.__fdopen)
+cur_obj_play_sound_2 0x6b700
+libc.a:syscall_ret.o(.text.__syscall_ret) 0x6b780
+libgcc.a:divdf3.o(.text) 0x6b7c0
+render_menus_and_dialogs 0x6be80
+update_decelerating_speed 0x6c080
+check_kick_or_dive_in_air 0x6d040
+vec3f_add 0x6d0c0
+init_camera
+bhv_cmd_begin_repeat 0x6d6c0
+cur_obj_enable_rendering_2
+apply_gravity 0x6d7c0
+make_net
+should_get_stuck_in_ground
+stomach_slide_action
+act_hard_backward_ground_kb
+geo_layout_cmd_node_root
+common_landing_cancels
+bowser_free_update
+act_death_exit_land
+libc.a:__stdio_read.o(.text.__stdio_read)
+bhv_cmd_animate_texture
+gd_strlen
+gd_str_not_equal
+play_knockback_sound
+get_sound_pan 0x6e400
+import_texture_ia8 0x6e500
+obj_set_throw_matrix_from_transform
+bhv_cmd_goto 0x6e740
+print_main_menu_strings
+init_sequence_players
+cur_obj_clear_interact_status_flag 0x6eb80
+__extendsfdf2 0x6ec00
+act_idle 0x6ecc0
+save_file_get_flags 0x6ee80
+mario_drop_held_object 0x6ef00
+mario_floor_is_steep 0x6ef80
+geo_painting_draw
+libc.a:floor.o(.text.floor)
+painting_model_view_transform
+bhv_snowmans_head_init
+bhv_lll_bowser_puzzle_piece_loop
+envfx_update_bubbles 0x6f640
+make_particle
+update_water_pitch.isra.0 0x6f7c0
+main_pool_realloc
+play_mario_jump_sound
+func_80278A78
+bhv_cmd_drop_to_floor
+init_graph_node_perspective
+init_graph_node_background
+func_80191220
+geo_movtex_draw_colored_2_no_update
+bowser_act_text_wait
+thread5_game_loop
+bhv_circling_amp_init
+geo_layout_cmd_branch_and_link
+libc.a:memchr.o(.text.memchr)
+cutscene_exit_painting_end
+cutscene_exit_painting_move_to_floor
+osContInit
+act_crouch_slide 0x70180
+mario_update_quicksand 0x70280
+mr_i_act_1
+gfx_cc_get_features
+seq_channel_layer_decay_release_internal
+guMtxF2L 0x708c0
+libc.a:__rem_pio2f.o(.text.__rem_pio2f)
+bhv_mad_piano_update
+import_texture_rgba16 0x70d40
+new_gd_dl
+libgcc.a:eqtf2.o(.text)
+display_painting_rippling
+painting_ripple_y
+libc.a:free.o(.text.get_meta)
+music_changed_through_warp
+bhv_checkerboard_elevator_group_init
+calc_abs_dist 0x71580
+bhv_haunted_chair_init
+load_obj_warp_nodes
+boo_approach_target_opacity_and_update_scale
+func_801819D0
+bhv_bowling_ball_initializeLoop
+bhv_lll_bowser_puzzle_spawn_pieces
+bhv_hidden_red_coin_star_init
+unload_objects_from_area
+draw_camera
+gd_create_rot_matrix
+obj_smooth_turn.constprop.0
+bhv_fire_piranha_plant_init
+gd_scale_mat4f_by_vec3f
+bookshelf_manager_act_0
+gpu_frag_set
+debug_unknown_level_select_check
+bhv_wave_trail_shrink 0x71fc0
+geo_switch_mario_hand 0x72080
+func_803207DC
+gfx_of_get_dimensions 0x72200
+bhv_cmd_set_hurtbox
+gd_reset_sfx
+draw_shape_faces
+stop_timer
+bhv_cmd_set_hitbox_with_offset
+map_vertices
+cur_obj_play_sound_at_anim_range.isra.0
+libc.a:fwrite.o(.text.fwrite)
+geo_offset_klepto_held_object
+cur_obj_is_mario_on_platform
+cur_obj_set_direction_table
+obj_init_animation_with_sound
+func_80193848
+move_nets
+gd_add_vec3f_to_mat4f_offset
+func_80181B88
+create_mtl_gddl
+func_8019FEF0
+func_801A1A00
+geo_layout_cmd_node_level_of_detail
+init_graph_node_culling_radius
+gd_create_rot_mat_angular
+gd_enddlsplist_parent
+gd_copy_mat4f
+tox_box_act_5
+vec3f_set_dist_and_angle 0x72dc0
+cur_obj_init_animation_with_accel_and_sound 0x72e80
+bhv_bobomb_loop 0x72f40
+pan_ahead_of_player 0x730c0
+bhv_bobomb_anchor_mario_loop 0x732c0
+update_walking_speed
+envfx_set_lava_bubble_position
+calculate_pitch 0x73700
+gpu_set_fog_color 0x73780
+gfx_gpu_present 0x737c0
+audio_of_buffered 0x73d80
+render_game 0x73e80
+geo_update_body_rot_from_parent 0x740c0
+libgcc.a:multf3.o(.text)
+soundAlloc
+is_anim_past_end 0x75040
+set_object_respawn_info_bits 0x750c0
+render_painting
+check_tri_display
+audio_list_push_back 0x756c0
+remove_all_memtrackers
+render_hud_tex_lut 0x757c0
+libc.a:__lockfile.o(.text.__unlockfile)
+libc.a:strlen.o(.text.strlen)
+libc.a:__init_tls.o(.text.__init_tp)
+start_timer
+bhv_cmd_scale
+bhv_ground_sand_init
+mario_obj_angle_to_object
+mario_stop_riding_and_holding
+bhv_water_level_pillar_init
+tox_box_act_6
+bhv_lll_bowser_puzzle_piece_move_up
+bhv_lll_bowser_puzzle_piece_move_right
+bhv_cmd_set_interact_type
+tox_box_act_2
+create_dialog_box
+bhv_lll_bowser_puzzle_piece_move_down
+print_intro_text
+bhv_shallow_water_splash_init
+tox_box_act_3
+bhv_tumbling_bridge_loop
+bhv_collect_star_init
+bhv_cmd_animate
+bhv_cmd_load_animations
+bhv_cmd_set_hitbox
+bhv_cmd_set_model
+geo_make_first_child
+scale_obj_position
+init_graph_node_render_range
+init_graph_node_translation_rotation
+init_graph_node_object_parent
+gpu_tex_slot_finish 0x76400
+bhv_water_bomb_spawner_update 0x764c0
+alloc_note_from_disabled
+mode_slide_camera 0x76740
+bank_load_immediate
+bowser_open_eye_switch
+stationary_ground_step 0x76b80
+landing_step 0x76c00
+bhv_generic_bowling_ball_spawner_loop 0x76cc0
+exec_anim_sound_state 0x76e00
+gfx_cpu_materialize_fog 0x76ec0
+play_mario_sound 0x76f80
+envfx_update_lava
+bhv_bowser_bomb_loop
+bhv_thi_bowling_ball_spawner_loop
+bhv_lll_drawbridge_spawner_loop
+level_cmd_place_object
+cur_obj_push_mario_away_from_cylinder 0x77640
+cur_obj_reverse_animation 0x776c0
+intro_play_its_a_me_mario
+common_idle_step 0x777c0
+cutscene_exit_painting_move_to_mario
+act_double_jump_land
+sequence_dma_immediate
+bhv_generic_bowling_ball_spawner_init
+bhv_pyramid_top_loop
+bhv_lll_drawbridge_loop
+bhv_bobomb_fuse_smoke_init
+bhv_yoshi_loop
+intro_default
+seq_channel_layer_free
+geo_call_global_function_nodes_helper
+geo_layout_cmd_end
+main_pool_init
+apply_slope_decel 0x78180
+small_breakable_box_act_move 0x78240
+libc.a:vfprintf.o(.text.pad.part.0)
+init_graph_node_held_object
+init_graph_node_scale
+init_graph_node_generated
+libc.a:vsnprintf.o(.text.sn_write)
+cutscene_shake_explosion
+cutscene_bowser_arena_adjust_offsets
+func_8018100C
+cutscene_bowser_arena_focus_sine
+look_down_slopes
+scale_bubble_sin
+__fixdfsi
+bhv_bowser_body_anchor_loop
+make_view_withgrp
+mtxf_rotate_zxy_and_translate 0x78d40
+bhv_klepto_update
+cur_obj_can_mario_activate_textbox 0x795c0
+touch_coin_score_age
+draw_material
+painting_state
+draw_net
+bhv_bowser_init
+update_shaders
+level_cmd_set_macro_objects
+libc.a:__init_tls.o(.text.__copy_tls)
+sinking_rectangular_plat_actions
+calc_face_normal
+cutscene_bowser_arena_start
+reset_net_count
+bhv_cmd_sum_float 0x79fc0
+approach_f32_symmetric 0x7a080
+note_init_all
+audio_signal_game_loop_tick 0x7a200
+init_graph_node_ortho_projection
+init_graph_node_master_list
+geo_layout_cmd_node_translation
+geo_layout_cmd_node_billboard
+geo_layout_cmd_node_camera
+cur_obj_change_action
+geo_switch_bowser_eyes
+save_file_do_save
+save_file_erase
+wall_painting_update
+cur_obj_check_if_at_animation_end
+boo_get_attack_status
+bhv_golden_coin_sparkles_loop
+load_mario_area
+geo_scale_bowser_key
+geo_bits_bowser_coloring
+geo_update_held_mario_pos
+save_file_get_sound_mode
+bhv_coin_formation_init
+bhv_coin_inside_boo_loop
+tumbling_bridge_act_0
+new_gddl_from
+tox_box_act_7
+bhv_tox_box_loop
+display_painting
+wall_painting_proximity_idle
+d_make_vertex
+geo_call_global_function_nodes
+create_transform_from_normals
+exclamation_box_act_2 0x7adc0
+exclamation_box_act_1 0x7ae80
+note_disable 0x7af40
+is_anim_at_end 0x7b040
+mtxf_lookat 0x7b0c0
+bhv_water_droplet_loop 0x7b280
+geo_intro_backdrop
+bhv_cmd_set_float 0x7b700
+print_text_fmt_int 0x7b7c0
+gpu_set_depth_test 0x7bb80
+create_next_audio_buffer 0x7bbc0
+update_mario_geometry_inputs 0x7bc40
+set_mario_anim_with_accel 0x7bfc0
+geo_cannon_circle_base 0x7d040
+bhv_breakable_box_small_loop 0x7d0c0
+spawn_special_objects
+painting_calculate_triangle_normals
+setup_timers
+obj_turn_toward_object
+mtx4_identity 0x7d6c0
+libc.a:__libc_start_main.o(.text.__libc_start_main)
+check_common_airborne_cancels 0x7d7c0
+cur_obj_was_attacked_or_ground_pounded 0x7d840
+select_mario_cam_mode
+clear_area_graph_nodes
+read_vec3s
+read_vec3s_angle
+level_cmd_init_level
+level_cmd_sleep
+bowser_tail_anchor_act_0
+cur_obj_set_vel_from_mario_vel
+d_set_id
+bhv_big_boo_loop
+bhv_lll_bowser_puzzle_piece_idle
+level_cmd_sleep2
+mr_i_act_0
+set_obj_anim_with_accel_and_sound
+chuckya_move
+bhv_boo_init
+bhv_invisible_objects_under_bridge_init
+bhv_chuckya_anchor_mario_loop
+fire_bar_act_0
+apply_landing_accel
+geo_switch_peach_eyes
+func_801934D0
+level_cmd_set_rooms
+bhv_cmd_end_repeat 0x7e400
+common_anchor_mario_behavior 0x7e4c0
+play_infinite_stairs_music 0x7e5c0
+draw_light
+clear_objects
+act_reading_npc_dialog
+tox_box_act_4
+cur_obj_angle_to_home 0x7eb80
+interact_text 0x7ec00
+make_tex_transition_vertex 0x7ec40
+play_far_fall_sound 0x7ed40
+absi 0x7ee00
+bhv_cmd_or_int 0x7ee80
+area_update_objects 0x7ef00
+get_current_background_music
+geo_update_projectile_pos_from_parent 0x7f000
+find_floor_from_list
+geo_layout_cmd_node_translation_rotation
+reset_net
+klepto_approach_target
+make_camera
+bhv_seesaw_platform_update 0x7f680
+resolve_geometry_collisions 0x7f800
+act_spawn_spin_airborne
+update_8_directions_camera
+mode_8_directions_camera
+osEepromLongWrite
+audio_predecode_warm
+common_air_knockback_step
+func_8017F424
+bhv_coffin_spawner_loop
+bhv_cmd_load_collision_data 0x80180
+mario_execute_moving_action 0x80200
+libc.a:frexpl.o(.text.frexpl)
+bhv_flying_bookend_loop
+libc.a:scalbn.o(.text.scalbn)
+d_set_nodegroup
+libgcc.a:fixunstfsi.o(.text)
+gpu_set_viewport
+cur_obj_set_pos_via_transform
+geo_obj_init_animation_accel 0x80d40
+print_save_file_star_count
+stop_memtracker
+geo_file_select_strings_and_menu_cursor
+unpack
+func_801A02B8
+bhv_boo_loop
+act_emerge_from_pipe
+bhv_cmd_spawn_child_with_param
+gpu_set_sampler_parameters 0x815c0
+obj_spawn_loot_coins
+cur_obj_set_pos_relative
+lvl_init_from_save_file
+load_level_init_text
+geo_reset_object_node
+cutscene_non_painting_set_cam_focus
+clamp_pitch
+update_mario_sound_and_camera
+bhv_yellow_coin_init
+gd_allocblock
+check_if_should_set_warp_checkpoint
+obj_translate_local
+geo_layout_cmd_node_scale
+geo_mirror_mario_set_alpha 0x81fc0
+geo_switch_mario_cap_effect 0x82080
+jumping_box_act_0
+gfx_of_swap_buffers_begin 0x82200
+bhv_bowling_ball_init
+bhv_platform_normals_init
+tox_box_act_0
+check_fall_damage_or_get_stuck
+act_stomach_slide_stop
+animated_stationary_ground_step
+find_floor_height
+act_braking_stop
+set_jumping_action
+drop_and_set_mario_action
+geo_layout_cmd_node_held_obj
+bhv_lll_sinking_square_platforms_loop
+bhv_elevator_loop
+bhv_tweester_loop
+bhv_lll_rotating_block_fire_bars_loop
+bhv_bookend_spawn_loop
+bhv_haunted_bookshelf_manager_loop
+gd_add_mem_to_heap
+geo_draw_mario_head_goddard
+set_anim_to_frame
+save_file_exists
+set_mode_if_not_set_by_surface
+gd_sqrt_d
+geo_layout_cmd_return
+geo_layout_cmd_node_rotation
+geo_layout_cmd_node_animated_part
+geo_layout_cmd_node_object_parent
+geo_layout_cmd_node_display_list
+retrieve_animation_index 0x82dc0
+audio_predecode_get 0x82e40
+main_pool_free 0x82f40
+bhv_collect_star_loop 0x83000
+end_master_display_list 0x830c0
+bhv_1up_loop 0x83280
+gd_request_mem
+gd_setup_cursor
+vec3f_to_vec3s 0x83740
+__subdf3 0x83840
+init_render_image 0x83ac0
+gpu_upload_texture_rgba16 0x83ec0
+cur_obj_compute_vel_xz 0x85080
+gfx_gpu_boot
+bhv_cmd_delay 0x856c0
+bhv_water_droplet_splash_init
+cutscene_exit_fall_to_castle_grounds 0x857c0
+cur_obj_check_if_near_animation_end 0x85840
+geo_layout_cmd_node_start
+geo_layout_cmd_node_generated
+alSeqFileNew
+cutscene_bowser_arena_set_pos
+cutscene_bowser_arena_dialog
+move_skin
+bhv_butterfly_init
+set_fixed_cam_axis_sa_lobby
+obj_face_yaw_approach.isra.0
+geo_layout_cmd_node_culling_radius
+of_gpu_use_cpu_ring.isra.0
+libc.a:__toread.o(.text.__toread)
+setup_lights
+set_light_num
+libc.a:getauxval.o(.text.__getauxval)
+libc.a:printf.o(.text.printf)
+start
+split_timer
+libc.a:__lctrans.o(.text.__lctrans)
+unused_update_mode_5_camera
+libc.a:setbuf.o(.text.setbuf)
+load_sequence
+libc.a:__stdio_close.o(.text.__stdio_close)
+libc.a:__stdio_close.o(.text.dummy)
+next_gfx
+next_light
+gddl_is_loading_stub_dl
+libc.a:wctomb.o(.text.wctomb)
+libc.a:sprintf.o(.text.sprintf)
+libc.a:strnlen.o(.text.strnlen)
+activate_timing
+func_801A0038
+pss_begin_slide
+fadeout_music
+cap_switch_act_3
+bhv_lll_bowser_puzzle_piece_action_0
+libc.a:exit.o(.text.exit)
+get_sound_freq_scale 0x86400
+mem_pool_free 0x864c0
+set_hud_camera_status 0x865c0
+bhv_bowser_loop
+play_transition
+bhv_seaweed_bundle_init
+process_geo_layout
+_gpu_cmd_header 0x86bc0
+bhv_bully_loop 0x86dc0
+bhv_boo_in_castle_loop
+common_landing_action
+libc.a:memmove.o(.text.memmove)
+_gpu_stream_reserve_words
+__truncdfsf2 0x87680
+bhv_idle_water_wave_loop 0x877c0
+cutscene_quicksand_death_goto_mario
+warp_level
+get_special_objects_size
+bhv_cmd_spawn_obj
+geo_layout_cmd_node_switch_case
+set_mario_initial_cap_powerup
+sound_init_main_pools
+init_layer_freelist
+init_sequence_player
+sequence_channel_enable
+d_set_planegroup
+bookshelf_manager_act_1
+cur_obj_align_gfx_with_floor
+bhv_chuckya_loop
+focus_on_mario
+bhv_white_puff_1_loop 0x881c0
+geo_switch_area 0x88280
+bhv_king_bobomb_loop 0x88340
+set_water_plunge_action
+libc.a:__fmodeflags.o(.text.__fmodeflags)
+libc.a:__lockfile.o(.text.__lockfile)
+main_pool_push_state
+act_freefall_land
+act_jump_land
+bhv_klepto_init
+convert_net_verts
+take_damage_from_interact_object
+gd_inverse_mat4f
+obj_turn_pitch_toward_mario
+check_lava_boost
+init_graph_node_billboard
+bhv_camera_lakitu_init
+gd_absrot_mat4
+geo_layout_cmd_node_shadow
+bhv_camera_lakitu_update 0x88d80
+geo_switch_mario_eyes 0x89fc0
+geo_move_mario_part_from_parent 0x8a080
+init_controllers
+cur_obj_init_animation_with_sound 0x8a200
+libc.a:exit.o(.text.libc_exit_fini)
+libc.a:exit.o(.text.dummy)
+libc.a:assert.o(.text.__assert_fail)
+libc.a:__libc_start_main.o(.text.libc_start_main_stage2)
+libc.a:__libc_start_main.o(.text.libc_start_init)
+libc.a:__libc_start_main.o(.text.dummy1)
+libc.a:__libc_start_main.o(.text.dummy)
+level_cmd_alloc_level_pool
+libc.a:__towrite.o(.text.__towrite)
+next_vp
+libc.a:__errno_location.o(.text.__errno_location)
+level_cmd_load_area
+bowser_set_anim_look_down
+libc.a:lseek.o(.text.__lseek)
+libc.a:__stdio_seek.o(.text.__stdio_seek)
+nop_change_course
+libc.a:__set_thread_area.o(.text)
+libc.a:ofl_add.o(.text.__ofl_add)
+func_80320890
+libc.a:mmap.o(.text.dummy)
+gd_print_plane
+osViSetSpecialFeatures
+libgcc.a:_lshrdi3.o(.text)
+level_cmd_clear_level
+controller_of_init
+gfx_of_shutdown
+gfx_of_set_fullscreen_changed_callback
+idn_mtx_push_gddl
+level_cmd_jump_if
+gpu_on_resize
+gpu_init
+libc.a:ofl.o(.text.__ofl_unlock)
+osWritebackDCache
+libc.a:mprotect.o(.text.__mprotect)
+libc.a:strchr.o(.text.strchr)
+libc.a:fprintf.o(.text.fprintf)
+d_use_obj
+gd_sin_d
+gd_cos_d
+libc.a:fclose.o(.text.dummy)
+libc.a:raise.o(.text.raise)
+libc.a:block.o(.text.__restore_sigs)
+libc.a:block.o(.text.__block_app_sigs)
+libc.a:block.o(.text.__block_all_sigs)
+geo_obj_init 0x8adc0
+spawn_object 0x8ae40
+alloc_only_pool_init 0x8af40
+bhv_hidden_star_trigger_loop 0x8b000
+create_dl_ortho_matrix 0x8b0c0
+bhv_wooden_post_update 0x8b240
+gd_adjunct_mat4f
+breakable_box_init
+play_sound 0x8b740
+produce_one_frame 0x8b7c0
+libgcc.a:_udivdi3.o(.text) 0x8b940
+geo_process_root 0x8bcc0
+geo_envfx_main 0x8bec0
+gpu_upload_texture 0x8c040
+audio_reset_session
+tox_box_act_1
+get_current_clock 0x8d0c0
+spawn_objects_from_info
+make_shadow_vertex_at_xyz
+calc_vtx_normal
+draw_particle
+reset_volume
+gfx_of_start_frame 0x8d6c0
+audio_set_sound_mode
+bhv_cmd_parent_bit_clear 0x8d7c0
+gpu_set_use_alpha 0x8d840
+libc.a:munmap.o(.text.__munmap)
+level_cmd_exit
+libc.a:__stdio_exit.o(.text.__stdio_exit)
+move_animators
+libc.a:__lctrans.o(.text.dummy)
+libc.a:_Exit.o(.text._Exit)
+libc.a:__signbitl.o(.text.__signbitl)
+is_within_100_units_of_mario
+libc.a:ofl.o(.text.__ofl_lock)
+func_80192294
+gd_vec3f_magnitude
+init_mem_block_lists
+bhv_mips_loop
+gd_free_mem
+libc.a:vsprintf.o(.text.vsprintf)
+obj_rotate_yaw_and_bounce_off_walls
+set_vblank_handler
+bowser_set_anim_look_up_and_walk
+gd_print_vec
+osWritebackDCacheAll
+osInvalDCache
+reset_joint_counts
+osViBlack
+next_mtx
+osVirtualToPhysical
+_start_c
+stub_behavior_script_2
+note_enable 0x8e400
+bhv_fading_warp_loop 0x8e480
+mario_get_terrain_sound_addend 0x8e540
+get_str_x_pos_from_center
+cutscene_exit_painting_start
+geo_render_mirror_mario
+draw_face
+main
+obj_resolve_object_collisions 0x8ebc0
+act_double_jump 0x8ed40
+obj_move_pitch_approach.isra.0 0x8ee00
+bhv_rotating_exclamation_box_loop 0x8ee80
+adsr_init 0x8ef00
+libc.a:fread.o(.text.fread)
+level_cmd_get_or_set_var
+sound_reset
+init_free_object_list
+big_boo_act_0
+add_3_vtx_to_face
+obj_return_home_if_safe
+act_standing_against_wall 0x8f680
+gddl_is_loading_shine_dl.part.0
+update_swimming_pitch 0x8f7c0
+exclamation_box_act_0
+klepto_set_and_check_if_anim_at_end
+bhv_lll_bowser_puzzle_spawn_piece
+level_cmd_loop_until
+count_objects_with_behavior
+bhv_seesaw_platform_init
+gd_mat4f_mult_vec3f
+bhv_mr_blizzard_init
+obj_bounce_off_walls_edges_objects
+cutscene_non_painting_end
+libc.a:fopen.o(.text.fopen)
+spawn_mist_particles_variable
+libc.a:fclose.o(.text.fclose)
+__eqdf2
+bhv_coin_init
+cutscene_exit_fall_to_castle_grounds_warp
+geo_update_layer_transparency 0x90200
+func_80320A4C 0x90340
+of_gpu_finish
+remove_all_timers
+bobomb_act_chase_mario
+d_set_world_pos
+osEepromLongRead
+d_set_att_offset
+update_mario_info_for_cam
+d_set_shapeptr
+d_set_type
+d_set_shapeptrptr
+d_set_flags
+d_get_rel_pos
+d_get_scale
+bhv_warp_loop 0x90d80
+libgcc.a:addtf3.o(.text)
+envfx_cleanup_snow
+bhv_cmd_disable_rendering 0x91fc0
+geo_camera_main 0x92040
+bhv_bowser_course_red_coin_star_loop
+absf 0x92200
+geo_movtex_pause_control 0x92dc0
+mtxf_align_terrain_normal 0x92e00
+guMtxIdent 0x92f40
+transition_to_camera_mode 0x92fc0
+note_init_for_layer 0x930c0
+geo_process_held_object 0x93180
+move_camera
+apply_mario_platform_displacement 0x93740
+guPerspective 0x937c0
+libc.a:__sindf.o(.text.__sindf) 0x93940
+decrease_sample_dma_ttls 0x93a40
+libc.a:ceilf.o(.text.ceilf) 0x93f00
+libc.a:memset.o(.text.memset) 0x93fc0
+libc.a:vfprintf.o(.text.fmt_fp)
+func_801922FC
+_gpu_wait_dma_idle_debug 0x956c0
+create_mtl_gddl_if_empty
+bhv_cmd_billboard 0x957c0
+atan2s 0x95880
+bhv_flame_mario_loop
+__ledf2
+init_graph_node_switch_case
+bhv_ferris_wheel_axle_init
+func_80181894
+mario_bonk_reflection
+cutscene_non_painting_death_start
+main_pool_alloc
+geo_layout_cmd_node_ortho_projection
+bhv_coin_sparkles_init
+spawn_treasure_chest
+geo_layout_cmd_branch
+bhv_1up_init
+make_mem_block
+func_80191604
+generic_bobomb_free_loop 0x96440
+init_level
+libc.a:vfprintf.o(.text.vfprintf)
+func_801A0478
+orbit_from_positions 0x96bc0
+check_common_idle_cancels 0x96cc0
+lateral_dist_between_objects 0x96e00
+cur_obj_check_anim_frame 0x96e80
+bhv_cmd_deactivate 0x96f00
+get_dynobj_info
+coin_inside_boo_act_0
+obj_die_if_health_non_positive
+bhv_mr_i_body_loop
+level_cmd_create_instant_warp
+bhv_bouncing_fireball_loop
+bhv_lll_bowser_puzzle_loop
+bhv_openable_cage_door_loop 0x97680
+geo_snufit_scale_body
+bhv_bubble_wave_init 0x977c0
+bhv_mips_act_wait_for_nearby_mario
+gd_rotate_and_translate_vec3f
+gd_strcpy
+bhv_ddd_warp_loop
+init_graph_node_rotation
+translate_load_mtx_gddl
+init_graph_node_animated_part
+func_801A180C
+geo_layout_cmd_node_perspective
+curr_obj_random_blink
+libc.a:fwrite.o(.text.__fwritex)
+register_scene_graph_node
+spawn_object_rel_with_rot
+obj_apply_scale_to_transform
+d_set_idn_mtx
+mario_get_floor_class 0x98200
+approach_s16_symmetric 0x982c0
+bowling_ball_set_hitbox 0x98340
+bhv_water_bomb_cannon_loop 0x99fc0
+geo_switch_mario_stand_run 0x9a040
+tox_box_move
+osContStartReadData 0x9a200
+gpu_end_frame 0x9adc0
+cur_obj_rotate_yaw_toward 0x9ae00
+libc.a:cosf.o(.text.cosf) 0x9aec0
+obj_translate_xz_random 0x9b0c0
+bhv_coin_formation_loop 0x9b180
+bhv_moat_grills_loop 0x9b2c0
+cur_obj_become_intangible 0x9b300
+boo_chase_mario
+sequence_player_init_channels
+cur_obj_set_model 0x9b740
+libc.a:__cosdf.o(.text.__cosdf) 0x9b7c0
+bhv_1up_hidden_in_pole_spawner_loop 0x9b8c0
+gpu_start_frame 0x9b980
+gd_create_perspective_matrix
+act_quicksand_death
+move_net
+libgcc.a:floatsitf.o(.text)
+gpu_create_and_load_new_shader
+cutscene_non_painting_set_cam_pos
+bhv_small_bully_init
+osContGetReadData 0x9d6c0
+init_graph_node_shadow
+check_horizontal_wind 0x9d800
+level_cmd_call_loop
+level_cmd_set_mario_start_pos
+libc.a:__fpclassifyl.o(.text.__fpclassifyl)
+level_cmd_skippable_nop
+level_cmd_nop
+vec3s_to_vec3f
+geo_snufit_move_mask
+gd_new_sfx_to_play
+level_cmd_return
+act_jump
+bhv_red_coin_init
+bhv_big_bully_with_minions_init
+bhv_bobomb_init
+bhv_bob_pit_bowling_ball_init
+level_set_transition
+play_mario_landing_sound
+bhv_ambient_sounds_init
+bhv_mips_free
+geo_layout_cmd_close_node
+dynid_is_int
+obj_is_near_to_and_facing_mario
+map_face_materials
+flying_bookend_act_0
+bhv_cmd_end_repeat_continue
+gfx_of_init
+geo_layout_cmd_open_node
+geo_layout_cmd_node_master_list
+geo_layout_cmd_node_background
+bhv_chain_chomp_gate_update 0x9e440
+king_bobomb_act_0 0x9e500
+clamp_positions_and_find_yaw 0x9e600
+libc.a:__libc_start_main.o(.text.__init_libc)
+envfx_init_bubble
+load_sequence_internal
+cur_obj_has_model
+obj_update_pos_from_parent_transformation 0x9ebc0
+king_bobomb_move 0x9ecc0
+load_dynlist
+abs_angle_diff 0x9ee00
+approach_s32 0x9ee80
+mtxf_identity 0x9ef00
+level_cmd_create_whirlpool
+mode_outward_radial_camera
+make_joint
+update_radial_camera
+gd_strcat
+start_memtracker
+check_clicked_button
+oscillate_toward.isra.0 0x9f680
+level_cmd_show_dialog
+bhv_whirlpool_loop 0x9f800
+bowser_check_fallen_off_stage
+bhv_treasure_chest_init
+save_file_get_cap_pos
+take_damage_and_knock_back
+libc.a:strchrnul.o(.text.__strchrnul)
+act_start_crawling
+act_stop_crawling
+func_80191F10
+bhv_haunted_bookshelf_loop
+level_cmd_create_warp_node
+bhv_pyramid_top_init
+libc.a:strerror.o(.text.strerror)
+cur_obj_move_xz_using_fvel_and_yaw 0xa0200
+approach_f32 0xa02c0
+gpu_finish_render 0xa1fc0
+geo_mario_hand_foot_scaler 0xa2000
+bhv_platform_on_track_init
+get_dialog_id 0xa2200
+gpu_set_alpha_cvg_sel 0xa2dc0
+audio_list_pop_back 0xa2e00
+gfx_of_main_loop 0xa2ec0
+check_common_action_exits 0xa2fc0
+cur_obj_can_mario_activate_textbox_2 0xa3040
+audio_of_get_desired_buffered 0xa30c0
+bhv_particle_loop 0xa3140
+bhv_small_water_wave_loop 0xa3240
+act_lava_boost
+bhv_bowser_flame_spawn_loop
+try_print_debug_mario_level_info 0xa3740
+mtx4_translate 0xa37c0
+bhv_cmd_begin 0xa38c0
+move_segment_table_to_dmem 0xa3940
+execute_mario_action 0xa3980
+libgcc.a:subtf3.o(.text)
+painting_average_vertex_normals
+stub_debug_5 0xa56c0
+gpu_lookup_shader 0xa5700
+mode_default_camera 0xa6440
+bhv_ccm_touched_star_spawn_loop 0xa64c0
+mario_handle_special_floors 0xa6580
+vertex_transition_color
+play_music
+klepto_anim_dive
+update_lava_boost_or_twirling
+set_Vtx_norm_buf_1
+guNormalize 0xa6bc0
+is_behind_surface 0xa6c40
+check_ground_dive_or_punch 0xa6d40
+obj_face_roll_approach.isra.0
+obj_face_pitch_approach.isra.0 0xa6e40
+libc.a:__lock.o(.text.__unlock) 0xa6ec0
+handle_c_button_movement 0xa6f40
+func_8018EBE8
+round_pack
+bhv_jumping_box_loop
+bhv_animates_on_floor_switch_press_loop
+init_graph_node_translation
+signum_positive 0xa76c0
+init_graph_node_root
+render_power_meter_health_segment 0xa7800
+bhv_lll_rolling_log_init
+bhv_cannon_closed_init
+make_group
+geo_movtex_draw_colored
+geo_movtex_update_horizontal
+d_end_group
+handle_cursor_button_input
+func_8018D560
+init_graph_node_start
+render_generic_char
+find_thisface_verts
+__gedf2
+cutscene_quicksand_death
+play_step_sound 0xa8200
+obj_attack_collided_from_other_object 0xa82c0
+gfx_of_handle_events 0xa9fc0
+geo_mario_head_rotation 0xaa000
+gdm_maketestdl
+audio_game_loop_tick 0xaa200
+gfx_of_swap_buffers_end 0xaadc0
+bhv_cmd_return 0xaae40
+main_pool_available 0xaaec0
+gfx_end_frame 0xaaf40
+vec3f_find_ceil 0xaaf80
+breakable_box_small_idle_loop 0xab000
+unload_object 0xab0c0
+gfx_start_frame 0xab140
+whirpool_orient_graph 0xab240
+d_get_world_pos
+geo_title_screen
+spawn_water_droplet
+gpu_set_depth_mask 0xab7c0
+libc.a:posix_memalign.o(.text.posix_memalign) 0xab800
+synthesis_execute 0xab840
+game_loop_one_iteration 0xab980
+obj_copy_pos 0xabe40
+gfx_run 0xabec0
+spawn_object_at_origin 0xabfc0
+water_bomb_cannon_act_1 0xad800
+geo_skybox_main 0xae480
+bhv_hidden_red_coin_star_loop 0xae540
+bhv_coin_loop
+interact_bounce_top
+load_shapes2
+obj_update_standard_actions.part.0
+mark_goomba_as_dead
+cur_obj_lateral_dist_from_mario_to_home 0xaebc0
+bhv_cmd_set_home 0xaec40
+checkerboard_plat_act_rotate 0xaecc0
+load_banks_immediate
+obj_check_if_collided_with_object 0xaee80
+__fixunsdfsi 0xaef00
+spawn_macro_abs_yrot_2params
+bhv_elevator_init
+attack_object
+tweester_act_idle
+cpy_remaining_gddl
+bounce_back_from_attack
+init_graph_node_camera
+find_in_bounds_yaw_wdw_bob_thi
+shake_camera_yaw.part.0
+shake_camera_pitch.part.0
+painting_nearest_4th
+fish_regroup 0xaf800

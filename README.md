@@ -2,7 +2,8 @@
 
 Super Mario 64 on the Analogue Pocket, using the SM64 PC port, the
 openfpgaOS RISC-V runtime and its os30 hardware triangle renderer.
-The current game view is 320 × 240. Pocket audio and Dock support are retained.
+The game view is 640 × 480 with a texture filter; 400 × 300, 320 × 240 and no filter
+are in the core's menu. Pocket audio and Dock support are retained.
 
 This is a **source-only project**. Supply your own Super Mario 64 ROM to build
 the application for your device. Do not redistribute the resulting ELF or SD
@@ -32,7 +33,7 @@ make -C src/sm64 -j4
 
 The default is the normal configuration:
 `PROFILE=0 PERF_DIAG=0 GEOMETRY=1 GEOMETRY_REFERENCE=0`.
-It uses the tracked renderer profile for `gfx_pc.c` (see
+It uses the tracked execution profile of the whole game (see
 [src/sm64/pgo/README.txt](src/sm64/pgo/README.txt)) and has no performance
 panel or UART profiler. The build produces `.obj/sm64/app.elf` and assembles a local SD tree
 at `build/pocket/sm64/`. Asset extraction happens locally from your ROM.
@@ -46,11 +47,11 @@ make -C src/sm64 copy
 Building and copying are separate from publishing a release. The SM64
 `package` target and release publisher refuse binary distribution.
 
-## Runtime: the standard os30 of SDK 1.1.2
+## Runtime: the standard os30 of SDK 1.2.0
 
-SM64 runs on the standard os30 image of openfpgaOS SDK 1.1.2 (core 1.1.2, seed
-6): the Half-Life profile with CPU and GPU at 95 MHz and SDRAM at 158.3 MHz.
-Every path inside the FPGA passes timing (+0.085 ns setup, +0.045 ns hold).
+SM64 runs on the standard os30 image of openfpgaOS SDK 1.2.0 (core 1.2.0, seed
+1): the Half-Life profile with CPU and GPU at 95 MHz and SDRAM at 158.3 MHz.
+Every path inside the FPGA passes timing (+0.174 ns setup, +0.018 ns hold).
 
 The memory connections miss the calculated worst-case timing at 158.3 MHz, and
 that speed has only been tested on one Pocket. If yours crashes or shows
@@ -59,8 +60,8 @@ picture errors, build SM64 1.1.0 (tag `sm64-v1.1.0`, memory at 142.5 MHz) or
 
 | Artifact | SHA-256 |
 |---|---|
-| `runtime/pocket/os30.rbf_r` | `6262f23e23c1b167261fe56f9652a720e94af48b1435a6f3a9e6f2275ef6f00a` |
-| `runtime/pocket/os.bin` | `0d2e01714597a0ce8e2ce85a0b98249277436ae37e11f1372e784389ecd12a52` |
+| `runtime/pocket/os30.rbf_r` | `ad986f8df48e4d2cd066e87296e7baa04a462a4e1021e318549363e858934072` |
+| `runtime/pocket/os.bin` | `bfda69a6642678c21a99244e2a42e93977ff8f747dc1a34e4df2b4da2633fefe` |
 
 Since SDK 0.9.10 the image lacks several features of the os30 before it, and SM64 renders
 around them:
@@ -98,6 +99,18 @@ the normal build again before copying a normal release to your device.
 See [PERFORMANCE-TEST.txt](PERFORMANCE-TEST.txt) and
 [src/sm64/pgo/README.txt](src/sm64/pgo/README.txt) for measurement limits and
 profile provenance. [GEOMETRY-TRIAL.txt](GEOMETRY-TRIAL.txt) is historical.
+
+## Resolution and texture filter
+
+**Resolution** in the core's menu (Analogue button, Core Settings) offers
+640x480 (the default), 400x300 and 320x240, each with or without the bilinear
+texture filter. In simulation, 640x480 ran at 23 to 36 fps depending on the
+level.
+
+During play, Select + Start changes the resolution and Select + L turns the
+filter on or off, until you quit.
+
+The menu also holds the Analogizer settings of the os30 core.
 
 ## Controls
 

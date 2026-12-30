@@ -51,6 +51,11 @@ PERF_DIAG ?= 0
 ifeq ($(PROFILE),1)
 override PERF_DIAG := 0
 endif
+# PGO_TRAIN=1: count every branch and print the counters at the end, see pgo/README.txt
+PGO_TRAIN ?= 0
+ifeq ($(PGO_TRAIN),1)
+OBJ_DIR := $(ROOT)/.obj/$(APP)-train
+endif
 GEOMETRY ?= 1
 GEOMETRY_REFERENCE ?= 0
 ifeq ($(GEOMETRY_REFERENCE),1)
@@ -176,7 +181,7 @@ OF_SRCS = pocket/main_of.c \
           pocket/controller_pocket.c \
           pocket/audio_pocket.c \
           pocket/fx32_mtx.c \
-          pocket/perf_pocket.c
+          pocket/perf_pocket.c $(if $(filter 1,$(PGO_TRAIN)),pocket/pgo_train.c)
 
 SRCS = $(ENGINE_SRCS) $(GAME_SRCS) $(AUDIO_SRCS) $(MENU_SRCS) $(BUFFER_SRCS) \
        $(GODDARD_SRCS) $(PC_SRCS) $(ULTRA_SRCS) $(LEVEL_SRCS) $(ACTOR_SRCS) \
@@ -202,6 +207,14 @@ CFLAGS += -std=gnu99 -fcommon -fno-strict-aliasing -fwrapv
 CFLAGS += -O3 -ffast-math -fno-math-errno -fno-trapping-math
 CFLAGS += -fsingle-precision-constant
 CFLAGS += -falign-loops=8
+# LTO=1 turns it on for a trial: 1 to 2% less CPU time on top of the profile (pgo/README.txt), same pictures in the
+# app simulator. The files that define the symbols the simulator looks for stay out of it.
+LTO ?= 0
+ifeq ($(LTO),1)
+CFLAGS += -flto=4 -Wno-lto-type-mismatch
+LDFLAGS += -flto=4 -O3 -fwrapv -fno-strict-aliasing -Wno-lto-type-mismatch
+SM64_NO_LTO := game/level_update game/area game/camera game/mario game/main game/game_init game/debug pc/configfile pc/pc_main
+endif
 CFLAGS += -DSM64_PROFILE=$(PROFILE) -DSM64_PERF_DIAG=$(PERF_DIAG)
 CFLAGS += -DGFX_GPU_GEOMETRY=$(GEOMETRY) -DGFX_GPU_GEOMETRY_REFERENCE=$(GEOMETRY_REFERENCE)
 CFLAGS += -DVERSION_US -DNON_MATCHING -DAVOID_UB -D_LANGUAGE_C \
@@ -221,6 +234,11 @@ CFLAGS += -Wno-return-type -Wno-uninitialized -Wno-implicit-fallthrough \
 
 .DEFAULT_GOAL := all
 
+# Places of the functions that run in play, so that most sets of the instruction cache hold only two busy lines
+# (pgo/README.txt). Names that no longer exist are ignored. FUNC_ORDER= builds without them.
+ifneq ($(PGO_TRAIN),1)
+FUNC_ORDER ?= $(wildcard pgo/function-order.txt)
+endif
 include $(SDK_DIR)/sdk.mk
 
 # Track renderer ABI/header changes and compiler flags locally. The vendored
@@ -229,21 +247,29 @@ SDK_CFLAGS += -MMD -MP
 # Schedule the unchanged RV32 instruction set for a single-issue pipeline.
 SDK_CFLAGS += -mtune=sifive-5-series
 $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ): Makefile
-# Frozen edge profiles apply only to the qualified normal Pocket renderer.
-# GCC hashes its auxiliary filename into static-function profile IDs. Preserve
-# this original identity only as an opaque lookup key below the local pgo tree;
-# -MF keeps dependency outputs local. No file at the key's absolute path is used.
-# Only gfx_pc.c has a current profile: gfx_gpu.c changed for the SDK 0.9.10
-# os30 image (and inlines of_gpu.h, which that SDK changed), so its frozen
-# profile no longer matches and it builds unprofiled until retrained.
-ifeq ($(PROFILE)$(PERF_DIAG)$(GEOMETRY)$(GEOMETRY_REFERENCE),0010)
-SM64_RENDERER_PGO_DIR := $(CURDIR)/pgo
-SM64_RENDERER_PGO_KEY := /home/alberto/Repos/openfpgaCore/docs/measurements/os30-fps25-20261005/phase10/renderer-pgo-v1/work/.obj/sm64/sm64/src/pc/gfx/
-SM64_RENDERER_PGO_NAMES := gfx_pc
-SM64_RENDERER_PGO_OBJS := $(foreach name,$(SM64_RENDERER_PGO_NAMES),$(call sdk_app_object,$(SRC)/pc/gfx/$(name).c))
-$(SM64_RENDERER_PGO_OBJS): CFLAGS += -fprofile-use=$(SM64_RENDERER_PGO_DIR) -dumpdir $(SM64_RENDERER_PGO_KEY) -MF $(@:.o=.d) -fprofile-partial-training -Werror=coverage-mismatch -Werror=missing-profile -fdump-ipa-profile-details=$(@:.o=.profile.txt)
-$(SM64_RENDERER_PGO_OBJS): $(foreach name,$(SM64_RENDERER_PGO_NAMES),$(SM64_RENDERER_PGO_DIR)$(SM64_RENDERER_PGO_KEY)$(name).gcda)
+# Execution profile of the whole game, for profile-guided optimization. pgo/ holds one GCC 13.2 counter file
+# per source file, trained on eleven levels (pgo/README.txt). GCC mixes the name of the object file into the
+# profile IDs of static functions, so training and use both give the objects the made-up name SM64_PGO_KEY +
+# path (-dumpdir); a build does not depend on where the tree lies. -MF keeps the dependency files local.
+# A function that has changed since the training is compiled without its profile, with a warning.
+SM64_PGO_DIR := $(CURDIR)/pgo
+SM64_PGO_KEY := /sm64-profile/
+SM64_PGO_ALL := $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ)
+sm64_pgo_name = -dumpdir $(SM64_PGO_KEY)$(filter-out ./,$(dir $(@:$(OBJ_DIR)/%=%))) -MF $(@:.o=.d)
+ifeq ($(PGO_TRAIN),1)
+$(SM64_PGO_ALL): CFLAGS += -fprofile-generate -fprofile-info-section=gcov_info -fprofile-update=single $(sm64_pgo_name)
+$(call sdk_app_object,pocket/pgo_train.c): CFLAGS += -fno-profile-generate -fno-profile-arcs -fno-profile-values
+LDFLAGS += -Wl,-u,pgo_export
+LIBS := -Wl,--start-group -lgcov -lc -lm -lgcc -Wl,--end-group
+else ifeq ($(PROFILE)$(PERF_DIAG)$(GEOMETRY)$(GEOMETRY_REFERENCE),0010)
+SM64_PGO_OBJS := $(foreach o,$(SM64_PGO_ALL),$(if $(wildcard $(SM64_PGO_DIR)$(SM64_PGO_KEY)$(o:$(OBJ_DIR)/%.o=%.gcda)),$(o)))
+ifneq ($(SM64_PGO_OBJS),)
+$(SM64_PGO_OBJS): CFLAGS += -fprofile-use=$(SM64_PGO_DIR) $(sm64_pgo_name) -fprofile-correction -Wno-error=coverage-mismatch
+$(SM64_PGO_OBJS): $(OBJ_DIR)/%.o: $(SM64_PGO_DIR)$(SM64_PGO_KEY)%.gcda
 endif
+endif
+
+$(foreach f,$(SM64_NO_LTO),$(call sdk_app_object,$(SRC)/$(f).c)): CFLAGS += -fno-lto
 
 # Goddard's float sine/cosine kernel needs strict IEEE evaluation: its
 # two-step range reduction must not be reassociated, and nothing may fuse
