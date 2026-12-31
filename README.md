@@ -47,11 +47,11 @@ make -C src/sm64 copy
 Building and copying are separate from publishing a release. The SM64
 `package` target and release publisher refuse binary distribution.
 
-## Runtime: the standard os30 of SDK 1.2.0
+## Runtime: the standard os30 of SDK 1.3.0
 
-SM64 runs on the standard os30 image of openfpgaOS SDK 1.2.0 (core 1.2.0, seed
-1): the Half-Life profile with CPU and GPU at 95 MHz and SDRAM at 158.3 MHz.
-Every path inside the FPGA passes timing (+0.174 ns setup, +0.018 ns hold).
+SM64 runs on the standard os30 image of openfpgaOS SDK 1.3.0 (core 1.3.0, seed
+4): the Half-Life profile with CPU and GPU at 95 MHz and SDRAM at 158.3 MHz.
+Every path inside the FPGA passes timing (+0.162 ns setup, +0.082 ns hold).
 
 The memory connections miss the calculated worst-case timing at 158.3 MHz, and
 that speed has only been tested on one Pocket. If yours crashes or shows
@@ -60,8 +60,8 @@ picture errors, build SM64 1.1.0 (tag `sm64-v1.1.0`, memory at 142.5 MHz) or
 
 | Artifact | SHA-256 |
 |---|---|
-| `runtime/pocket/os30.rbf_r` | `ad986f8df48e4d2cd066e87296e7baa04a462a4e1021e318549363e858934072` |
-| `runtime/pocket/os.bin` | `bfda69a6642678c21a99244e2a42e93977ff8f747dc1a34e4df2b4da2633fefe` |
+| `runtime/pocket/os30.rbf_r` | `24cd35b7aa0e9c88f77348fbe7d60587f60917361ca8864420be4d547ce94cb3` |
+| `runtime/pocket/os.bin` | `7638b2cc816420bd527aea4e8a13fd0052d8b5276a3e3fc544b0dc29c4a9d7af` |
 
 Since SDK 0.9.10 the image lacks several features of the os30 before it, and SM64 renders
 around them:
@@ -123,6 +123,10 @@ The menu also holds the Analogizer settings of the os30 core.
 | L1 | Crouch / ground pound |
 | R1 | Camera mode |
 | Start | Pause |
+
+With a ChisLink in the link port, one Xbox Wireless Controller works as player 1,
+without the dock. It connects by itself after the start, which can take 30 seconds.
+The first time, hold its pair button until the light blinks fast.
 
 ## Local verification and cleanup
 
